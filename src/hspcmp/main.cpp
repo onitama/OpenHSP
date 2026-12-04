@@ -135,7 +135,14 @@ int main( int argc, char *argv[] )
 			case 'm':
 				ppopt |= HSC3_OPT_EMSCRIPTEN; break;
 			case 'o':
-				strcpy(oname, argv[b] + 2);
+				if ( *(argv[b] + 2) != 0 ) {
+					strcpy(oname, argv[b] + 2);
+				} else if ( b + 1 < argc ) {
+					strcpy(oname, argv[++b]);
+				} else {
+					printf("hspcmp: -o requires an output filename\n");
+					return 1;
+				}
 				break;
 			case 'e':
 				execobj = 1;
