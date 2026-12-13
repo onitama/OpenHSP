@@ -41,6 +41,7 @@ install: all
 	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(OPENHSPDIR)" \
 		"$(DESTDIR)$(APPDIR)" "$(DESTDIR)$(PIXMAPDIR)" "$(DESTDIR)$(MANDIR)/man1"
 	$(INSTALL) -m 0755 $(TARGETS) "$(DESTDIR)$(OPENHSPDIR)/"
+	$(if $(GPIO_MODULES),$(INSTALL) -m 0755 $(GPIO_MODULES) "$(DESTDIR)$(OPENHSPDIR)/")
 	@set -e; archive=$$(mktemp); \
 		trap 'rm -f "$$archive"' EXIT HUP INT TERM; \
 		tar --mode=0644 -cf "$$archive" --verbatim-files-from \
@@ -75,7 +76,7 @@ install: all
 			if [ -f "$$manifest" ]; then cat "$$manifest"; fi; \
 			sed 's|^|$(OPENHSPDIR)/|' "$(INSTALL_DATA_LIST)"; \
 			printf '%s\n' \
-				$(foreach file,$(TARGETS) $(INSTALL_DATA_FILES) $(HELP_INDEXES),"$(OPENHSPDIR)/$(file)") \
+				$(foreach file,$(TARGETS) $(GPIO_MODULES) $(INSTALL_DATA_FILES) $(HELP_INDEXES),"$(OPENHSPDIR)/$(file)") \
 				$(foreach program,$(TARGETS),"$(BINDIR)/$(program)") \
 				"$(APPDIR)/hsed.desktop" "$(PIXMAPDIR)/hsed.png" \
 				$(foreach page,$(notdir $(MANPAGES)),"$(MANDIR)/man1/$(page)"); \

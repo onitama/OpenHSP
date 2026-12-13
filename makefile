@@ -48,6 +48,7 @@ OBJS = \
 	src/hsp3/linux/hsp3ext_sock.do \
 	src/hsp3/linux/hsp3ext_linux.do \
 	src/hsp3/linux/devctrl_io.do \
+	src/hsp3/linux/devctrl_gpio.do \
 	src/hsp3/linux/hsp3extlib_ffi.do \
 	src/hsp3dish/essprite.do \
 	src/hsp3dish/texmes.do \
@@ -115,6 +116,7 @@ OBJS_CL = \
 	src/hsp3/linux/hsp3ext_linux.o \
 	src/hsp3/linux/hsp3ext_sock.o \
 	src/hsp3/linux/devctrl_io.o \
+	src/hsp3/linux/devctrl_gpio.o \
 	src/hsp3/linux/hsp3extlib_ffi.o \
 	src/hsp3/linux/hsp3gr_linux.o
 
@@ -147,6 +149,7 @@ OBJS_GP = \
 	src/hsp3/linux/hsp3ext_sock.gpo \
 	src/hsp3/linux/hsp3ext_linux.gpo \
 	src/hsp3/linux/devctrl_io.gpo \
+	src/hsp3/linux/devctrl_gpio.gpo \
 	src/hsp3/linux/hsp3extlib_ffi.gpo \
 	src/hsp3dish/essprite.gpo \
 	src/hsp3dish/texmes.gpo \
@@ -462,8 +465,8 @@ OBJS_LINEAR_MATH = \
 	src/hsp3dish/extlib/src/LinearMath/btVector3.gpo
 
 TARGETS = hsp3dish hsp3gp hsp3cl hspcmp hsed
-LIBS1 = -lm -lGL -lEGL -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2_ttf -lstdc++ -lstdc++fs -lcurl -lgpiod -lpthread -lffi
-LIBS2 = -lm -lGL -lEGL -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2_ttf -lstdc++ -lstdc++fs -lcurl -lgpiod -lpthread -lffi
+LIBS1 = -lm -lGL -lEGL -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2_ttf -lstdc++ -lstdc++fs -lcurl -ldl -lpthread -lffi
+LIBS2 = -lm -lGL -lEGL -lSDL2 -lSDL2_image -lSDL2_mixer -lSDL2_ttf -lstdc++ -lstdc++fs -lcurl -ldl -lpthread -lffi
 LIBS_GP = \
 	libgameplay.a \
 	libBulletDynamics.a \
@@ -499,7 +502,7 @@ hspcmp: $(OBJS_CMP)
 	$(CXX) $(CFLAGS_CMP) -c $< -o $*.o
 
 hsp3cl: $(OBJS_CL)
-	$(CXX) $(CFLAGS_CL) $(OBJS_CL) -lm -lstdc++ -lstdc++fs -lcurl -lgpiod -lpthread -lffi -o $@
+	$(CXX) $(CFLAGS_CL) $(OBJS_CL) -lm -lstdc++ -lstdc++fs -lcurl -ldl -lpthread -lffi -o $@
 %.o: %.c
 	$(CC) $(CFLAGS_CL) -c $< -o $*.o
 %.o: %.cpp
@@ -527,4 +530,5 @@ libLinearMath.a: $(OBJS_LINEAR_MATH)
 clean:
 	rm -f $(OBJS) $(OBJS_GP) $(OBJS_CMP) $(OBJS_CL) $(OBJS_GAMEPLAY) $(TARGETS) $(LIBS_GP)
 
+include makefile.gpio
 include makefile.install

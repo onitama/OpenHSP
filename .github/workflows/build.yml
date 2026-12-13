@@ -9,28 +9,52 @@ env:
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        gpio: [auto, none, sysfs]
     steps:
     - uses: actions/checkout@v4
     - name: Install libraries
       run: |
         sudo apt-get update
-        sudo apt-get install -y libgtk2.0-dev libglew-dev libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev libgles2-mesa-dev libegl1-mesa-dev libcurl4-openssl-dev libgpiod2 libgpiod-dev libffi-dev
+        sudo apt-get install -y libgtk2.0-dev libglew-dev libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev libgles2-mesa-dev libegl1-mesa-dev libcurl4-openssl-dev libffi-dev
+        if [ "${{ matrix.gpio }}" = auto ]; then sudo apt-get install -y libgpiod-dev; fi
     - name: make
-      run: make -j2
+      run: make -j2 GPIO=${{ matrix.gpio }}
+    - name: Test GPIO
+      run: python3 test/test_gpio/run_tests.py
     - name: Test installation
       run: |
         python3 test/test_install_rules.py
-        python3 test/test_install.py
+        python3 test/test_install.py --gpio ${{ matrix.gpio }}
     - name: Archive production artifacts
       uses: actions/upload-artifact@v4
       with:
-        name: openhsp-linux-x86_64
+        name: openhsp-linux-x86_64-${{ matrix.gpio }}
         path: |
           hsp3dish
           hsp3gp
           hsp3cl
           hspcmp
           hsed
+          libhsp3gpio_*.so
+
+  test-gpio-api:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+        - version: 1.6.3
+          api: 1
+        - version: 2.2.1
+          api: 2
+    steps:
+    - uses: actions/checkout@v4
+    - name: Test providers against upstream API headers
+      run: |
+        curl --fail --location "https://www.kernel.org/pub/software/libs/libgpiod/libgpiod-${{ matrix.version }}.tar.xz" -o "$RUNNER_TEMP/libgpiod.tar.xz"
+        tar -xf "$RUNNER_TEMP/libgpiod.tar.xz" -C "$RUNNER_TEMP"
+        python3 test/test_gpio/run_tests.py --gpiod-api ${{ matrix.api }} --gpiod-include "$RUNNER_TEMP/libgpiod-${{ matrix.version }}/include"
 
   build-js:
     runs-on: ubuntu-latest

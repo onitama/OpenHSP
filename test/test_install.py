@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run after make: python3 test/test_install.py (uses temporary directories)."""
 
+import argparse
 import ctypes
 import ctypes.util
 import os
@@ -14,10 +15,13 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 PROGRAMS = ("hspcmp", "hsp3cl", "hsp3dish", "hsp3gp", "hsed")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--gpio", choices=("auto", "none", "gpiod", "sysfs"), default="auto")
+GPIO = parser.parse_args().gpio
 
 
 def make(*args):
-    subprocess.run(["make", "-C", str(ROOT), *args], check=True)
+    subprocess.run(["make", "-C", str(ROOT), f"GPIO={GPIO}", *args], check=True)
 
 
 def output(*args, cwd):
@@ -43,6 +47,13 @@ with tempfile.TemporaryDirectory(prefix="openhsp-install-test-") as tmp:
             assert str(page).encode() in output(
                 "man", "-M", str(prefix / "share/man"), "-w", "1", program, cwd=tmp,
             )
+        dependencies = subprocess.check_output(["readelf", "-d", str(private / program)])
+        assert b"libgpiod" not in dependencies, dependencies
+    modules = list(private.glob("libhsp3gpio_*.so"))
+    if GPIO == "none":
+        assert not modules
+    for module in modules:
+        assert not (bindir / module.name).exists(), "Providers must not get command wrappers"
     assert f'exec "{private}/hsed"' in (bindir / "hsed").read_text()
     assert f'Exec="{private}/hsed"' in (
         prefix / "share/applications/hsed.desktop"
@@ -89,7 +100,7 @@ with tempfile.TemporaryDirectory(prefix="openhsp-install-test-") as tmp:
         '#include "hsp3cl.as"\nmes "installed runtime works"\nend\n'
     )
     output(str(bindir / "hspcmp"), "-i", "-u", "hello.hsp", cwd=project)
-    assert b"installed runtime works" in output(
+    assert b"installed runtime works" == output(
         str(bindir / "hsp3cl"), "hello.ax", cwd=project
     ).strip()
     # -e currently returns the header lookup status (1), even on success.
@@ -110,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="openhsp-install-test-") as tmp:
     )
     output(str(bindir / "hspcmp"), "-i", "-u", "assets.hsp", cwd=project)
     asset_sizes = output(str(bindir / "hsp3cl"), "assets.ax", cwd=project).splitlines()
-    assert [int(size) for size in asset_sizes if size.isdigit()] == [
+    assert list(map(int, asset_sizes)) == [
         (ROOT / "ipaexg.ttf").stat().st_size,
         (ROOT / "hsptv/explos.wav").stat().st_size,
     ]
@@ -122,6 +133,18 @@ with tempfile.TemporaryDirectory(prefix="openhsp-install-test-") as tmp:
         assert (sample / name).is_file(), name
     output(str(bindir / "hspcmp"), "-i", "-u", "test1.hsp", cwd=sample)
     assert (sample / "test1.ax").is_file()
+
+    (project / "gpio.hsp").write_text(
+        '#include "hsp3cl.as"\ndevcontrol "gpio", 5, 1\nmes stat\n'
+        'devinfo message, "error"\nmes message\nend\n'
+    )
+    output(str(bindir / "hspcmp"), "-i", "-u", "gpio.hsp", cwd=project)
+    failed_gpio = subprocess.check_output(
+        [str(bindir / "hsp3cl"), "gpio.ax"], cwd=project,
+        env={**os.environ, "OPENHSP_GPIO_PROVIDER": str(tmp / "missing-provider.so")},
+    )
+    assert failed_gpio.startswith(b"-1\n"), failed_gpio
+    assert b"missing-provider.so" in failed_gpio, failed_gpio
 
     # F1's helper must work in an installation that the user cannot write to.
     indexes = [private / lang / "hsphelp.idx" for lang in ("hsphelp", "hsphelp_en")]
@@ -168,8 +191,8 @@ with tempfile.TemporaryDirectory(prefix="openhsp-install-test-") as tmp:
         staged / "share/applications/hsed.desktop"
     ).read_text()
     assert str(stage) not in (staged / "lib/openhsp/install-manifest.txt").read_text()
-    # Remove the staged installation.
-    make("uninstall", "PREFIX=/usr", "MANDIR=/opt/openhsp-man", f"DESTDIR={stage}")
+    # Cleanup also works after changing the build configuration.
+    make("uninstall", "GPIO=none", "PREFIX=/usr", "MANDIR=/opt/openhsp-man", f"DESTDIR={stage}")
     assert not any(path.is_file() or path.is_symlink() for path in stage.rglob("*"))
 
     # Uninstall must preserve user modules and leave no installed executables.

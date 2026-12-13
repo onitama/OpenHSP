@@ -17,6 +17,9 @@ start.ax
 /hspcmp
 /helpmes.ax
 /mkindex.ax
+/libhsp3gpio_gpiod.so
+/libhsp3gpio_sysfs.so
+/.gpio-default-provider
 /hsphelp/hsphelp.idx
 /hsphelp_en/hsphelp.idx
 

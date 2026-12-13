@@ -23,12 +23,48 @@
 #include <ctype.h>
 #endif
 
+#include "devctrl_gpio.h"
+#include "devctrl_gpio_provider.h"
 #include "../hsp3config.h"
 #include "../hsp3struct.h"
 #include "../../hsp3dish/hgio.h"
 #include "../../hsp3dish/supio.h"
 
 extern char *hsp_mainpath;
+
+// Diagnostics belong to the most recent devcontrol/devprm operation.
+static std::string device_error;
+static HSP3DEVINFO *mem_devinfo;
+
+static int device_result(int status, const char *operation, bool failed, const char *detail = NULL)
+{
+	int error = errno;
+	if (failed) {
+		if (detail && *detail) {
+			device_error = detail;
+		} else {
+			device_error = std::string(operation) + " failed (status " + std::to_string(status) + ")";
+			if (error) device_error += std::string(": ") + strerror(error);
+		}
+	}
+	return status;
+}
+
+static int device_result(int status, const char *operation)
+{
+	return device_result(status, operation, status < 0);
+}
+
+static int gpio_device_result(int status, const char *operation)
+{
+	return device_result(status, operation, status < 0, gpio_error());
+}
+
+// Some existing I2C/SPI operations return positive error codes. Keep their ABI.
+static int device_status_result(int status, const char *operation)
+{
+	return device_result(status, operation, status != 0);
+}
 
 /*----------------------------------------------------------*/
 //					Raspberry Pi I2C support
@@ -80,7 +116,9 @@ static int I2C_Open( int ch, int adr )
     }
     i2cAddress = (unsigned char)(adr & 0x7f);
     if (ioctl(fd, I2C_SLAVE, i2cAddress) < 0) {
+		int error = errno;
 		close( fd );
+		errno = error;
         return 2;
     }
 
@@ -459,366 +497,145 @@ static int echo_file( char *name, char *value )
 	if (fd < 0) {
 		return -1;
 	}
-	write( fd, value, strlen(value)+1 );
-	close(fd);
-	return 0;
+	size_t length = strlen(value) + 1;
+	ssize_t written;
+	do { written = write(fd, value, length); } while (written < 0 && errno == EINTR);
+	int error = errno;
+	int closed = close(fd);
+	if (written < 0) { errno = error; return -1; }
+	if ((size_t)written != length) { errno = EIO; return -1; }
+	return closed;
 }
-
-static int echo_file2( char *name, int value )
-{
-	char vstr[64];
-	sprintf( vstr, "%d", value );
-	return echo_file( name, vstr );
-}
-
-#define USE_GPIOD
-
-#ifdef USE_GPIOD
-
-//	use gpiod
-#include<gpiod.h>
-
-#define GPIO_TYPE_NONE 0
-#define GPIO_TYPE_OUT 1
-#define GPIO_TYPE_IN 2
-#define GPIO_MAX 32
-
-const char *gpiod_appname = "hsp3dish";
-
-static gpiod_chip *gchip;
-struct gpiod_line *gline;
-static int gpio_type[GPIO_MAX];
-
-static int gpiod_line( int port )
-{
-	if ( port >= GPIO_MAX ) return -1;
-	gline = gpiod_chip_get_line(gchip, port);
-	if ( gline == NULL ) return -1;
-	return 0;
-}
-
-static int gpio_out( int port, int value )
-{
-	int i = gpiod_line(port);
-	if ( i < 0 ) return -1;
-
-	if ( gpio_type[port] != GPIOD_LINE_DIRECTION_OUTPUT ) {
-		// GPIOを出力モードに設定する
-		if (gpiod_line_request_output(gline, gpiod_appname, value) != 0) {
-			return -1;
-		}
-		gpio_type[port]=GPIOD_LINE_DIRECTION_OUTPUT;
-		return 0;
-	}
-	// GPIOの値を設定する
-	i = gpiod_line_set_value( gline, value );
-	if  (i < 0 ) return -1;
-	return 0;
-}
-
-static int gpio_in( int port, int *value )
-{
-	int i = gpiod_line(port);
-	if ( i < 0 ) return -2;
-
-	if ( gpio_type[port] != GPIOD_LINE_DIRECTION_INPUT ) {
-		// GPIOを入力モードに設定する
-		if (gpiod_line_request_input(gline, gpiod_appname) != 0) {
-			return -3;
-		}
-		gpio_type[port]=GPIOD_LINE_DIRECTION_INPUT;
-	}
-	// GPIOの値を取得する
-	i = gpiod_line_get_value(gline);
-	if  (i < 0 ) return -4;
-	*value = i;
-	return 0;
-}
-
-static int gpio_dir( int port, int *value )
-{
-	int i = gpiod_line(port);
-	if ( i < 0 ) return -1;
-
-	i = gpiod_line_direction(gline);
-	*value = i;
-	return 0;
-}
-
-static void gpio_init( void )
-{
-	// GPIOデバイスを開く
-	gchip = gpiod_chip_open_lookup("");
-	if ( gchip == NULL ) {
-		printf("gpiod initalize failed.\r\n");
-	}
-	int i;
-	for(i=0;i<GPIO_MAX;i++) {
-		gpio_type[i] = 0;
-	}
-}
-
-static void gpio_bye( void )
-{
-	// GPIOデバイスを閉じる
-	if ( gchip != NULL ) {
-		gpiod_chip_close(gchip);
-	}
-}
-
-#else
-
-//	use file I/O
-#define GPIO_TYPE_NONE 0
-#define GPIO_TYPE_OUT 1
-#define GPIO_TYPE_IN 2
-#define GPIO_MAX 32
-
-#define GPIO_CLASS "/sys/class/gpio/"
-
-static int gpio_type[GPIO_MAX];
-static int gpio_value[GPIO_MAX];
-
-static int gpio_delport( int port )
-{
-	if ((port<0)||(port>=GPIO_MAX)) return -1;
-
-	if ( gpio_type[port]==GPIO_TYPE_NONE ) return 0;
-	//echo_file2( GPIO_CLASS "unexport", port );
-	//usleep(100000);		//0.1秒待つ(念のため)
-	gpio_type[port]=GPIO_TYPE_NONE;
-	return 0;
-}
-
-static int gpio_setport( int port, int type )
-{
-	if ((port<0)||(port>=GPIO_MAX)) return -1;
-
-	if ( gpio_type[port]==GPIO_TYPE_NONE ) {
-		echo_file2( GPIO_CLASS "export", port );
-		usleep(100000);		//0.1秒待つ(念のため)
-	}
-
-	if ( gpio_type[port] == type ) return 0;
-
-	int res = 0;
-	char vstr[256];
-	sprintf( vstr, GPIO_CLASS "gpio%d/direction", port );
-
-	switch( type ) {
-	case GPIO_TYPE_OUT:
-		res = echo_file( vstr, "out" );
-		break;
-	case GPIO_TYPE_IN:
-		res = echo_file( vstr, "in" );
-		break;
-	}
-
-	if ( res ) {
-		gpio_type[port] = GPIO_TYPE_NONE;
-		return res;
-	}
-
-	gpio_type[port] = type;
-	gpio_value[port] = 0;
-	return 0;
-}
-
-static int gpio_out( int port, int value )
-{
-	if ((port<0)||(port>=GPIO_MAX)) return -1;
-	if ( gpio_type[port]!=GPIO_TYPE_OUT ) {
-		int res = gpio_setport( port, GPIO_TYPE_OUT );
-		if ( res ) return res;
-	}
-
-	char vstr[256];
-	sprintf( vstr, GPIO_CLASS "gpio%d/value", port );
-	if ( value == 0 ) {
-		gpio_value[port] = 0;
-		return echo_file( vstr, "0" );
-	}
-	gpio_value[port] = 1;
-	return echo_file( vstr, "1" );
-}
-
-static int gpio_in( int port, int *value )
-{
-	if ((port<0)||(port>=GPIO_MAX)) return -1;
-	if ( gpio_type[port]!=GPIO_TYPE_IN ) {
-		int res = gpio_setport( port, GPIO_TYPE_IN );
-		if ( res ) return res;
-	}
-
-	int fd,rd,i;
-	char vstr[256];
-	char ev[256];
-	char a1;
-	sprintf( vstr, GPIO_CLASS "gpio%d/value", port );
-
-	fd = open( vstr, O_RDONLY | O_NONBLOCK );
-	if (fd < 0) {
-		return -1;
-	}
-    rd = read(fd,ev,255);
-    if(rd > 0) {
-		i = 0;
-		while(1) {
-			if ( i >= rd ) break;
-			a1 = ev[i++];
-			if ( a1 == '0' ) gpio_value[port] = 0;
-			if ( a1 == '1' ) gpio_value[port] = 1;
-		}
-	}
-	close(fd);
-
-	*value = gpio_value[port];
-	return 0;
-}
-
-static int gpio_dir( int port, int *value )
-{
-	*value = 0;
-	return 0;
-}
-
-static void gpio_init( void )
-{
-	int i;
-	for(i=0;i<GPIO_MAX;i++) {
-		gpio_type[i] = GPIO_TYPE_NONE;
-	}
-}
-
-static void gpio_bye( void )
-{
-	int i;
-	for(i=0;i<GPIO_MAX;i++) {
-		gpio_delport(i);
-	}
-}
-
-#endif
 
 //--------------------------------------------------------------
 
 static int hsp3dish_devprm( char *name, char *value )
 {
-	return echo_file( name, value );
+	device_error.clear();
+	errno = 0;
+	int status = device_result(echo_file(name, value), "devprm");
+	mem_devinfo->error = const_cast<char *>(device_error.c_str());
+	return status;
 }
 
-static int hsp3dish_devcontrol( char *cmd, int p1, int p2, int p3 )
+static int dispatch_devcontrol( char *cmd, int p1, int p2, int p3 )
 {
 	if (( strcmp( cmd, "gpio" )==0 )||( strcmp( cmd, "GPIO" )==0 )) {
-		return gpio_out( p1, p2 );
+		return gpio_device_result(gpio_out(p1, p2), cmd);
 	}
 	if (( strcmp( cmd, "gpioin" )==0 )||( strcmp( cmd, "GPIOIN" )==0 )) {
 		int res,val;
 		res = gpio_in( p1, &val );
 		if ( res == 0 ) return val;
-		return res;
+		return gpio_device_result(res, cmd);
 	}
 	if (( strcmp( cmd, "gpiodir" )==0 )||( strcmp( cmd, "GPIODIR" )==0 )) {
-		int res,val;
-		if (p1==1) {
-			gpio_out( p1, 0 );
-		} 
-		if (p1==2) {
-			res = gpio_in( p1, &val );
-		} 
-		return 0;
+		int val;
+		if (p2 == HSP_GPIO_OUTPUT) return gpio_device_result(gpio_out(p1, 0), cmd);
+		if (p2 == HSP_GPIO_INPUT) return gpio_device_result(gpio_in(p1, &val), cmd);
+		errno = EINVAL;
+		return device_result(-1, cmd);
 	}
 	if (( strcmp( cmd, "gpiogetdir" )==0 )||( strcmp( cmd, "GPIOGETDIR" )==0 )) {
 		int res,val;
 		res = gpio_dir( p1, &val );
 		if ( res == 0 ) return val;
-		return res;
+		return gpio_device_result(res, cmd);
 	}
 
 	if (( strcmp( cmd, "i2creadw" )==0 )||( strcmp( cmd, "I2CREADW" )==0 )) {
-		return I2C_ReadWord( p1 );
+		return device_result(I2C_ReadWord(p1), cmd);
 	}
 	if (( strcmp( cmd, "i2cread" )==0 )||( strcmp( cmd, "I2CREAD" )==0 )) {
-		return I2C_ReadByte( p1 );
+		return device_result(I2C_ReadByte(p1), cmd);
 	}
 	if (( strcmp( cmd, "i2cwrite" )==0 )||( strcmp( cmd, "I2CWRITE" )==0 )) {
-		return I2C_WriteByte( p3, p1, p2 );
+		return device_result(I2C_WriteByte(p3, p1, p2), cmd);
 	}
 	if (( strcmp( cmd, "i2copen" )==0 )||( strcmp( cmd, "I2COPEN" )==0 )) {
-		return I2C_Open( p2, p1 );
+		return device_status_result(I2C_Open(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "i2close" )==0 )||( strcmp( cmd, "I2CCLOSE" )==0 )) {
 		I2C_Close( p1 );
 		return 0;
 	}
 	if (( strcmp( cmd, "spireadw" )==0 )||( strcmp( cmd, "SPIREADW" )==0 )) {
-		return SPI_ReadWord( p1 );
+		return device_result(SPI_ReadWord(p1), cmd);
 	}
 	if (( strcmp( cmd, "spiread" )==0 )||( strcmp( cmd, "SPIREAD" )==0 )) {
-		return SPI_ReadByte( p1 );
+		return device_result(SPI_ReadByte(p1), cmd);
 	}
 	if (( strcmp( cmd, "spiwrite" )==0 )||( strcmp( cmd, "SPIWRITE" )==0 )) {
-		return SPI_WriteByte( p2, p1 );
+		return device_result(SPI_WriteByte(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spiopen" )==0 )||( strcmp( cmd, "SPIOPEN" )==0 )) {
-		return SPI_Open( p3, p1, p2 );
+		return device_status_result(SPI_Open(p3, p1, p2), cmd);
 	}
 	if (( strcmp( cmd, "spiclose" )==0 )||( strcmp( cmd, "SPICLOSE" )==0 )) {
 		SPI_Close( p1 );
 		return 0;
 	}
 	if (( strcmp( cmd, "spisetting" )==0 )||( strcmp( cmd, "SPISETTING" )==0 )) {
-		return SPI_Setting(p3, p1, p2);
+		return device_status_result(SPI_Setting(p3, p1, p2), cmd);
 	}
 	if (( strcmp( cmd, "spigetmode" )==0 )||( strcmp( cmd, "SPIGETMODE" )==0 )) {
-		return SPI_RD_MODE(p1);
+		return device_result(SPI_RD_MODE(p1), cmd);
 	}
 	if (( strcmp( cmd, "spisetmode" )==0 )||( strcmp( cmd, "SPISETMODE" )==0 )) {
-		return SPI_WR_MODE(p2, p1);
+		return device_status_result(SPI_WR_MODE(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spigetmode32" )==0 )||( strcmp( cmd, "SPIGETMODE32" )==0 )) {
-		return SPI_RD_MODE32(p1);
+		return device_result(SPI_RD_MODE32(p1), cmd);
 	}
 	if (( strcmp( cmd, "spisetmode32" )==0 )||( strcmp( cmd, "SPISETMODE32" )==0 )) {
-		return SPI_WR_MODE32(p2, p1);
+		return device_status_result(SPI_WR_MODE32(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spigetlsbfirst" )==0 )||( strcmp( cmd, "SPIGETLSBFIRST" )==0 )) {
-		return SPI_RD_LSB_FIRST(p1);
+		return device_result(SPI_RD_LSB_FIRST(p1), cmd);
 	}
 	if (( strcmp( cmd, "spisetlsbfirst" )==0 )||( strcmp( cmd, "SPISETLSBFIRST" )==0 )) {
-		return SPI_WR_LSB_FIRST(p2, p1);
+		return device_status_result(SPI_WR_LSB_FIRST(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spigetbitsperword" )==0 )||( strcmp( cmd, "SPIGETBITSPERWORD" )==0 )) {
-		return SPI_RD_BITS_PER_WORD(p1);
+		return device_result(SPI_RD_BITS_PER_WORD(p1), cmd);
 	}
 	if (( strcmp( cmd, "spisetbitsperword" )==0 )||( strcmp( cmd, "SPISETBITSPERWORD" )==0 )) {
-		return SPI_WR_BITS_PER_WORD(p2, p1);
+		return device_status_result(SPI_WR_BITS_PER_WORD(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spigetmaxspeedhz" )==0 )||( strcmp( cmd, "SPIGETMAXSPEEDHZ" )==0 )) {
-		return SPI_RD_MAX_SPEED_HZ(p1);
+		return device_result(SPI_RD_MAX_SPEED_HZ(p1), cmd);
 	}
 	if (( strcmp( cmd, "spisetmaxspeedhz" )==0 )||( strcmp( cmd, "SPISETMAXSPEEDHZ" )==0 )) {
-		return SPI_WR_MAX_SPEED_HZ(p2, p1);
+		return device_status_result(SPI_WR_MAX_SPEED_HZ(p2, p1), cmd);
 	}
 	if (( strcmp( cmd, "spiconfigureh" )==0 )||( strcmp( cmd, "SPICONFIGUREH" )==0 )) {
-		return SPI_ConfigureH(p1, p2, p3);
+		return device_status_result(SPI_ConfigureH(p1, p2, p3), cmd);
 	}
 	if (( strcmp( cmd, "spiconfigurem" )==0 )||( strcmp( cmd, "SPICONFIGUREM" )==0 )) {
-		return SPI_ConfigureM(p1, p2, p3);
+		return device_status_result(SPI_ConfigureM(p1, p2, p3), cmd);
 	}
 	if (( strcmp( cmd, "spiconfigurel" )==0 )||( strcmp( cmd, "SPICONFIGUREL" )==0 )) {
-		return SPI_ConfigureL(p1);
+		return device_status_result(SPI_ConfigureL(p1), cmd);
 	}
 	if (( strcmp( cmd, "spitransceive" )==0 )||( strcmp( cmd, "SPITRANSCEIVE" )==0 )) {
-		return SPI_Transceive(p3, p1, p2);
+		return device_result(SPI_Transceive(p3, p1, p2), cmd);
 	}
+	device_error = std::string("Unknown device command: ") + cmd;
 	return -1;
+}
+
+static int hsp3dish_devcontrol( char *cmd, int p1, int p2, int p3 )
+{
+	device_error.clear();
+	errno = 0;
+	int status = dispatch_devcontrol(cmd, p1, p2, p3);
+	mem_devinfo->error = const_cast<char *>(device_error.c_str());
+	return status;
 }
 
 /*----------------------------------------------------------*/
 //		デバイスコントロール関連
 /*----------------------------------------------------------*/
-static HSP3DEVINFO *mem_devinfo;
 static int devinfo_dummy;
 
 static int *hsp3dish_devinfoi( char *name, int *size )
@@ -849,7 +666,8 @@ void hsp3dish_setdevinfo_io( HSP3DEVINFO *devinfo )
 #else
 	devinfo->devname = "linux";
 #endif
-	devinfo->error = "";
+	device_error.clear();
+	devinfo->error = const_cast<char *>(device_error.c_str());
 	devinfo->devprm = hsp3dish_devprm;
 	devinfo->devcontrol = hsp3dish_devcontrol;
 	devinfo->devinfo = hsp3dish_devinfo;

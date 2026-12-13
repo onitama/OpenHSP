@@ -1,0 +1,65 @@
+# Optional native GPIO providers; no distribution-specific package names.
+GPIO ?= auto
+GPIO_MODULES =
+GPIO_ALL_MODULES = libhsp3gpio_gpiod.so libhsp3gpio_sysfs.so
+GPIO_DEFAULT_PROVIDER = $(if $(filter sysfs none,$(GPIO)),$(GPIO),gpiod)
+GPIO_DEFAULT_STAMP = .gpio-default-provider
+
+ifeq ($(filter $(GPIO),auto none gpiod sysfs),)
+$(error GPIO must be auto, none, gpiod, or sysfs)
+endif
+
+ifneq ($(filter $(GPIO),auto gpiod),)
+GPIOD_VERSION := $(shell $(PKG_CONFIG) --modversion libgpiod 2>/dev/null)
+GPIOD_API := $(firstword $(subst ., ,$(GPIOD_VERSION)))
+ifneq ($(filter $(GPIOD_API),1 2),)
+GPIO_MODULES = libhsp3gpio_gpiod.so
+GPIOD_CFLAGS = $(shell $(PKG_CONFIG) --cflags libgpiod)
+GPIOD_LIBS = $(shell $(PKG_CONFIG) --libs libgpiod)
+GPIOD_HEADER = $(shell $(PKG_CONFIG) --variable=includedir libgpiod)/gpiod.h
+else ifneq ($(filter-out clean uninstall clean-install-data clean-gpio update-install-data,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(GPIO),gpiod)
+$(error GPIO=gpiod requires libgpiod 1.x or 2.x development files and pkg-config)
+else
+$(warning GPIO: libgpiod 1.x/2.x development files not found; gpio commands will fail. Install libgpiod-dev and pkg-config, or set GPIO=none or GPIO=sysfs.)
+endif
+endif
+endif
+
+ifeq ($(GPIO),sysfs)
+GPIO_MODULES = libhsp3gpio_sysfs.so
+endif
+
+all: $(GPIO_MODULES)
+
+# Only GPIO object builds evaluate this recipe. Force it only when the saved
+# selection differs, so the stamp and its dependants stay up to date for
+# make -n and make -q, and let make suppress writes during dry runs.
+GPIO_DEFAULT_SAVED := $(if $(wildcard $(GPIO_DEFAULT_STAMP)),$(strip $(shell cat $(GPIO_DEFAULT_STAMP))))
+.PHONY: gpio-default-force
+ifneq ($(GPIO_DEFAULT_SAVED),$(GPIO_DEFAULT_PROVIDER))
+$(GPIO_DEFAULT_STAMP): gpio-default-force
+endif
+$(GPIO_DEFAULT_STAMP):
+	@if [ "$$(cat "$@" 2>/dev/null)" != "$(GPIO_DEFAULT_PROVIDER)" ]; then \
+		printf '%s\n' '$(GPIO_DEFAULT_PROVIDER)' > "$@"; \
+	fi
+
+libhsp3gpio_gpiod.so: src/hsp3/linux/devctrl_gpio_gpiod.cpp src/hsp3/linux/devctrl_gpio_provider.h makefile.gpio $(GPIOD_HEADER)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CFLAGS_ENV) $(DEBUG_CFLAGS) $(GPIOD_CFLAGS) -DHSP_GPIOD_API=$(GPIOD_API) -fPIC -shared $(LDFLAGS) -o $@ $< $(GPIOD_LIBS)
+
+libhsp3gpio_sysfs.so: src/hsp3/linux/devctrl_gpio_sysfs.cpp src/hsp3/linux/devctrl_gpio_provider.h makefile.gpio
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(CFLAGS_ENV) $(DEBUG_CFLAGS) -fPIC -shared $(LDFLAGS) -o $@ $<
+
+src/hsp3/linux/devctrl_gpio.o src/hsp3/linux/devctrl_gpio.do src/hsp3/linux/devctrl_gpio.gpo: src/hsp3/linux/devctrl_gpio.h src/hsp3/linux/devctrl_gpio_provider.h
+src/hsp3/linux/devctrl_gpio.o src/hsp3/linux/devctrl_gpio.do src/hsp3/linux/devctrl_gpio.gpo: $(GPIO_DEFAULT_STAMP)
+src/hsp3/linux/devctrl_gpio.o: override CFLAGS_CL += -DHSP_GPIO_DEFAULT_PROVIDER='"$(GPIO_DEFAULT_PROVIDER)"'
+src/hsp3/linux/devctrl_gpio.do: override CFLAGS_DISH += -DHSP_GPIO_DEFAULT_PROVIDER='"$(GPIO_DEFAULT_PROVIDER)"'
+src/hsp3/linux/devctrl_gpio.gpo: override CFLAGS_GP += -DHSP_GPIO_DEFAULT_PROVIDER='"$(GPIO_DEFAULT_PROVIDER)"'
+src/hsp3/linux/devctrl_io.o src/hsp3/linux/devctrl_io.do src/hsp3/linux/devctrl_io.gpo: src/hsp3/linux/devctrl_gpio.h src/hsp3/linux/devctrl_gpio_provider.h
+
+.PHONY: clean-gpio
+
+clean: clean-gpio
+clean-gpio:
+	rm -f $(GPIO_ALL_MODULES) $(GPIO_DEFAULT_STAMP)
