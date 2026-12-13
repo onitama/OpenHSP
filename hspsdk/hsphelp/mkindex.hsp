@@ -10,10 +10,12 @@
 	helpname="hsphelp"
 	if sysinfo(3)=0 : helpname+="_en"
 	helpdir=dir_exe+"/"+helpname
+	if dir_cmdline!="" : helpdir=dir_cmdline
 
 	chdir helpdir
 	;
-	ihelp_init msg			;index build
+	ihelp_init msg, 1		;index build
+	if stat : end 1
 	mes msg
 
 	end

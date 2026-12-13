@@ -37,8 +37,8 @@ OpenGL ES2.0 or later / EGL
 	SDL2 / SDL2-mixer
 	gtk+-2
 	libcurl4
-	libgpiod2
 	libffi
+	libgpiod (optional, for GPIO)
 
 For Debian (Ubuntu), you can install the library from the package manager as follows.
 
@@ -48,7 +48,7 @@ For Debian (Ubuntu), you can install the library from the package manager as fol
 	sudo apt install -y libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev
 	sudo apt install -y libgles2-mesa-dev libegl1-mesa-dev
 	sudo apt install -y libcurl4-openssl-dev
-	sudo apt install -y libgpiod2 libgpiod-dev
+	sudo apt install -y libgpiod-dev pkg-config
 	sudo apt install -y libffi-dev
 
 The repository contains only the source, so you need to compile it with make. (If it doesn't compile correctly depending on your Linux version or distribution, you'll need to fix it.)
@@ -57,6 +57,66 @@ Use “setup.sh” for install the library and build or or try make from command
 	make
 
 The necessary tools have been compiled and HSP3 is ready for use.
+
+To install the tools, headers, manuals, samples, and shared assets:
+
+	sudo make install
+
+The default prefix is `/usr/local`, with commands in `bin` and supporting files
+in `lib/openhsp`. Open `lib/openhsp/index.htm` (Japanese) or `index_en.htm`
+(English) for the manuals, or use `man hspcmp` for command-line help. Copy
+installed samples to a writable directory before editing or compiling them.
+
+For an installation under your home directory, use:
+
+	make install PREFIX="$HOME/.local"
+
+Add `$HOME/.local/bin` to `PATH`. For packaging, use `DESTDIR` to stage files
+without changing their runtime paths:
+
+	make install PREFIX=/usr DESTDIR=/path/to/staging
+
+To uninstall, use the same `PREFIX` and directory settings as for installation:
+
+	sudo make uninstall
+
+User-added files are preserved. The legacy Raspberry Pi build also supports
+`make -f makefile.raspbian install` / `uninstall`.
+
+On Debian/Ubuntu, you can use `checkinstall` instead of `sudo make install` to
+create and install a local `.deb` package. After building with `make`, run:
+
+	sudo apt install checkinstall
+	sudo checkinstall -D --pkgname=openhsp --pkgversion="$(date +%Y%m%d)" \
+		--fstrans=no --nodoc make install
+
+`--fstrans=no` disables checkinstall's filesystem translation, which can fail
+to recognize newly created directories on newer systems. With this option,
+`make install` writes directly to the installation prefix while checkinstall
+records the changes and creates the package.
+
+Confirm the package details when prompted. Pass the same `GPIO` setting used
+for building to `make install`. To remove this package, use the package manager
+instead of `make uninstall`:
+
+	sudo apt remove openhsp
+
+GPIO support is optional. The default `GPIO=auto` enables gpiod when `pkg-config`
+finds libgpiod 1.x or 2.x development files (`sudo apt install libgpiod-dev` on
+Debian/Ubuntu). To select explicitly:
+
+	make GPIO=gpiod      # Require libgpiod development files
+	make GPIO=sysfs      # Use the legacy sysfs interface
+	make GPIO=none       # Disable GPIO by default
+
+Use the same `GPIO` setting for `make install`. It also sets the runtime default;
+`OPENHSP_GPIO_PROVIDER` overrides it with `gpiod`, `sysfs`, `none`, or a provider
+file path. For gpiod, `OPENHSP_GPIO_CHIP` selects the device (default
+`/dev/gpiochip0`), and ports 0..31 are chip offsets. Sysfs uses global GPIO
+numbers and is never selected as an automatic fallback.
+
+`devinfo message, "error"` reports the latest `devcontrol` or `devprm` error,
+which is cleared when either command succeeds.
 
 
 # Legacy Raspberry Pi installation

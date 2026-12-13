@@ -7,9 +7,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pwd.h>
 #include <ctype.h>
 #include <locale.h>
 #include <wchar.h>
+#include <string>
 
 #ifndef HSPMAC
 #define USE_FFILIB
@@ -48,24 +50,34 @@ static void InitSystemInformation(void)
 {
 	//		コマンドライン & システムフォルダ関連
 	char *cl;
-	char dir_hsp[HSP_MAX_PATH+1];
-	int p,i;
 	char a1,a2;
 
 	if (reset_flag) return;
 
-	cl = hspctx->modfilename;
-	strcpy( dir_hsp, cl );
-	p = 0; i = 0;
-	while(dir_hsp[i]){
-		if(dir_hsp[i]=='/' || dir_hsp[i]=='\\') p=i;
-		i++;
+	std::string executable = hspctx->modfilename;
+#ifdef HSPLINUX
+	char path[4096];
+	ssize_t length = readlink("/proc/self/exe", path, sizeof(path));
+	if (length > 0 && static_cast<size_t>(length) < sizeof(path)) {
+		executable.assign(path, length);
+	} else if (!executable.empty() && executable[0] != '/' && getcwd(path, sizeof(path))) {
+		executable = std::string(path) + "/" + executable;
 	}
-	dir_hsp[p]=0;
-	sbStrCopy(&(hspctx->modfilename), dir_hsp);
-	strcat( dir_hsp, "/hsptv/" );
-	sbStrCopy(&(hspctx->tvfoldername), dir_hsp);
-	sbStrCopy(&(hspctx->homefoldername), getenv("HOME") );
+#endif
+	size_t separator = executable.find_last_of("/\\");
+	std::string directory = separator == std::string::npos ? "" : executable.substr(0, separator);
+	if (separator == 0) directory = "/";
+	sbStrCopy(&(hspctx->modfilename), directory.c_str());
+	if (directory.empty() || directory.back() != '/') directory += "/";
+	directory += "hsptv/";
+	sbStrCopy(&(hspctx->tvfoldername), directory.c_str());
+	// HOME may be unset (env -i, system services); fall back to passwd.
+	const char *home = getenv("HOME");
+	if (home == NULL || *home == 0) {
+		struct passwd *user = getpwuid(getuid());
+		home = (user && user->pw_dir) ? user->pw_dir : "";
+	}
+	sbStrCopy(&(hspctx->homefoldername), (char *)home );
 
 	//		Locale set
 	setlocale(LC_ALL,"");
