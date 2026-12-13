@@ -2224,7 +2224,7 @@ static int cmdfunc_ifcmd( int cmd )
 	mcstmp=mcs+i;
 	if (val==0) {							// 'if'
 		code_next();						// get first token
-		if ( code_geti() ) return RUNMODE_RUN;			// if true
+		if ( code_getl() ) return RUNMODE_RUN;			// if true
 	}
 	mcs=mcstmp;
 	code_next();
@@ -2488,8 +2488,7 @@ static int cmdfunc_prog( int cmd )
 		hspctx->runmode = RUNMODE_END;
 		return RUNMODE_END;
 	case 0x1b:								// assert
-		p1 = code_getdi( 0 );
-		if ( p1 ) break;
+		if ( code_getdl( 0 ) ) break;
 		hspctx->runmode = RUNMODE_ASSERT;
 		return RUNMODE_ASSERT;
 	case 0x11:								// stop
@@ -2567,20 +2566,22 @@ static int cmdfunc_prog( int cmd )
 		{
 		PVal *pval;
 		APTR aptr;
-		int *ival;
+		PDAT *ptr;
+		int64_t ival, direction, limit;
 		int i;
 		unsigned short *label;
 		aptr = code_getva( &pval );
-		if ( pval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		ival = (int *)HspVarCorePtrAPTR( pval, aptr );
-		p1=code_getdi( 0 );
-		p2=code_getdi( 0 );
+		if (( pval->flag != HSPVAR_FLAG_INT )&&( pval->flag != HSPVAR_FLAG_INT64 )) throw HSPERR_TYPE_MISMATCH;
+		ptr = HspVarCorePtrAPTR( pval, aptr );
+		ival = ( pval->flag == HSPVAR_FLAG_INT64 ) ? *(int64_t *)ptr : *(int *)ptr;
+		direction = code_getdl( 0 );
+		limit = code_getdl( 0 );
 		label = code_getlb2();
 		i = 0;
-		if ( p1 >= 0 ) {
-			if ( (*ival) >= p2 ) i++;
+		if ( direction >= 0 ) {
+			if ( ival >= limit ) i++;
 		} else {
-			if ( (*ival) <= p2 ) i++;
+			if ( ival <= limit ) i++;
 		}
 		if ( i ) code_setpc( label);
 		break;
@@ -2590,14 +2591,14 @@ static int cmdfunc_prog( int cmd )
 		{
 		unsigned short *label;
 		unsigned short *otbak;
-		p1=code_getdi( 0 );
+		int64_t index = code_getdl( 0 );
 		if ( type != TYPE_PROGCMD ) throw HSPERR_SYNTAX;
 		if ( val >= 0x02 ) throw HSPERR_SYNTAX;	// goto/gosub以外はエラー
 		p2 = 0; p3 = val; otbak = NULL;
 		code_next();
 		while( (exflg&EXFLG_1)==0 ) {
 			label = code_getlb2();
-			if ( p1 == p2 ) {
+			if ( index == p2 ) {
 				if ( p3 ) {
 					otbak = label;			// on～gosub
 				} else {

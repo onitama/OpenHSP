@@ -1495,8 +1495,8 @@ bool HspIf( void )
 	//		スタックから値を取り出して真偽を返す
 	//		(真偽が逆になっているので注意)
 	//
-	int i;
-	i = code_geti();
+	int64_t i;
+	i = code_getl();
 	return (i==0);
 }
 
