@@ -7,7 +7,7 @@ HSP_FILES  := $(wildcard *.hsp)
 AX_FILES   := $(HSP_FILES:.hsp=.ax)
 OUT_FILES  := $(HSP_FILES:.hsp=.out)
 
-.PHONY: all run expect diff clean
+.PHONY: all run expect diff clean check-arguments
 
 all: $(AX_FILES)
 
@@ -18,6 +18,9 @@ all: $(AX_FILES)
 	$(HSP3CL) $< > $@
 
 run: $(OUT_FILES)
+
+check-arguments:
+	HSPCMP=$(HSPCMP) HSP3CL=$(HSP3CL) python3 test_int64_arguments.py
 
 expect: $(OUT_FILES)
 	for f in $(OUT_FILES); do cp $$f $${f%.out}.expect; done

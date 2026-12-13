@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #ifdef HSPEMSCRIPTEN
 #include <deque>
 #endif
@@ -523,6 +524,7 @@ static void code_checkarray( PVal *pval )
 	//		(配列要素(int)の取り出し)
 	//
 	int chk,i;
+	int64_t index;
 	PVal temp;
 	HspVarCoreReset( pval );										// 配列ポインタをリセットする
 
@@ -534,9 +536,11 @@ static void code_checkarray( PVal *pval )
 				HspVarCoreCopyArrayInfo( &temp, pval );			// 状態を保存
 				chk = code_get();								// パラメーターを取り出す
 				if ( chk<=PARAM_END ) { throw HSPERR_BAD_ARRAY_EXPRESSION; }
-				if ( mpval->flag != HSPVAR_FLAG_INT ) { throw HSPERR_TYPE_MISMATCH; }
+				if (( mpval->flag != HSPVAR_FLAG_INT )&&( mpval->flag != HSPVAR_FLAG_INT64 )) { throw HSPERR_TYPE_MISMATCH; }
 				HspVarCoreCopyArrayInfo( pval, &temp );			// 状態を復帰
-				i = *(int *)(mpval->pt);
+				index = ( mpval->flag == HSPVAR_FLAG_INT64 ) ? *(int64_t *)(mpval->pt) : *(int *)(mpval->pt);
+				if (( index < 0 )||( index >= INT_MAX )) throw HSPVAR_ERROR_ARRAYOVER;
+				i = (int)index;
 				HspVarCoreArray( pval, i );						// 配列要素指定(整数)
 				if ( chk == PARAM_SPLIT ) break;
 			}
@@ -547,11 +551,13 @@ static void code_checkarray( PVal *pval )
 }
 
 
-static inline void code_arrayint2( PVal *pval, int offset )
+static inline void code_arrayint2( PVal *pval, int64_t offset )
 {
 	//		配列要素の指定 (index)
 	//		( Reset後に次元数だけ連続で呼ばれます )
 	//
+	if (( offset < 0 )||( offset >= INT_MAX )) throw HSPVAR_ERROR_ARRAYOVER;
+	int index = (int)offset;
 	if ( pval->arraycnt >= 5 ) throw HSPVAR_ERROR_ARRAYOVER;
 	if ( pval->arraycnt == 0 ) {
 		pval->arraymul = 1;			// 最初の値
@@ -559,19 +565,18 @@ static inline void code_arrayint2( PVal *pval, int offset )
 		pval->arraymul *= pval->len[ pval->arraycnt ];
 	}
 	pval->arraycnt++;
-	if ( offset < 0 ) throw HSPVAR_ERROR_ARRAYOVER;
-	if ( offset >= (pval->len[ pval->arraycnt ]) ) {
+	if ( index >= (pval->len[ pval->arraycnt ]) ) {
 		if ((pval->arraycnt >= 4 )||( pval->len[ pval->arraycnt+1 ]==0 )) {
 			if ( pval->support & HSPVAR_SUPPORT_FLEXARRAY ) {
 				//Alertf("Expand.(%d)",offset);
-				HspVarCoreReDim( pval, pval->arraycnt, offset+1 );	// 配列を拡張する
-				pval->offset += offset * pval->arraymul;
+				HspVarCoreReDim( pval, pval->arraycnt, index+1 );	// 配列を拡張する
+				pval->offset += index * pval->arraymul;
 				return;
 			}
 		}
 		throw HSPVAR_ERROR_ARRAYOVER;
 	}
-	pval->offset += offset * pval->arraymul;
+	pval->offset += index * pval->arraymul;
 }
 
 
@@ -580,7 +585,8 @@ static void code_checkarray2( PVal *pval )
 	//		Check PVal Array information
 	//		(配列要素(int)の取り出し)(配列の拡張に対応)
 	//
-	int chk,i;
+	int chk;
+	int64_t index;
 	PVal temp;
 	HspVarCoreReset( pval );									// 配列ポインタをリセットする
 
@@ -592,10 +598,10 @@ static void code_checkarray2( PVal *pval )
 				HspVarCoreCopyArrayInfo( &temp, pval );			// 状態を保存
 				chk = code_get();								// パラメーターを取り出す
 				if ( chk<=PARAM_END ) { throw HSPERR_BAD_ARRAY_EXPRESSION; }
-				if ( mpval->flag != HSPVAR_FLAG_INT ) { throw HSPERR_TYPE_MISMATCH; }
+				if (( mpval->flag != HSPVAR_FLAG_INT )&&( mpval->flag != HSPVAR_FLAG_INT64 )) { throw HSPERR_TYPE_MISMATCH; }
 				HspVarCoreCopyArrayInfo( pval, &temp );			// 状態を復帰
-				i = *(int *)(mpval->pt);
-				code_arrayint2( pval, i );
+				index = ( mpval->flag == HSPVAR_FLAG_INT64 ) ? *(int64_t *)(mpval->pt) : *(int *)(mpval->pt);
+				code_arrayint2( pval, index );
 				if ( chk == PARAM_SPLIT ) break;
 			}
 			code_next();											// ')'を読み飛ばす
@@ -2218,7 +2224,7 @@ static int cmdfunc_ifcmd( int cmd )
 	mcstmp=mcs+i;
 	if (val==0) {							// 'if'
 		code_next();						// get first token
-		if ( code_geti() ) return RUNMODE_RUN;			// if true
+		if ( code_getl() ) return RUNMODE_RUN;			// if true
 	}
 	mcs=mcstmp;
 	code_next();
@@ -2482,8 +2488,7 @@ static int cmdfunc_prog( int cmd )
 		hspctx->runmode = RUNMODE_END;
 		return RUNMODE_END;
 	case 0x1b:								// assert
-		p1 = code_getdi( 0 );
-		if ( p1 ) break;
+		if ( code_getdl( 0 ) ) break;
 		hspctx->runmode = RUNMODE_ASSERT;
 		return RUNMODE_ASSERT;
 	case 0x11:								// stop
@@ -2561,20 +2566,22 @@ static int cmdfunc_prog( int cmd )
 		{
 		PVal *pval;
 		APTR aptr;
-		int *ival;
+		PDAT *ptr;
+		int64_t ival, direction, limit;
 		int i;
 		unsigned short *label;
 		aptr = code_getva( &pval );
-		if ( pval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		ival = (int *)HspVarCorePtrAPTR( pval, aptr );
-		p1=code_getdi( 0 );
-		p2=code_getdi( 0 );
+		if (( pval->flag != HSPVAR_FLAG_INT )&&( pval->flag != HSPVAR_FLAG_INT64 )) throw HSPERR_TYPE_MISMATCH;
+		ptr = HspVarCorePtrAPTR( pval, aptr );
+		ival = ( pval->flag == HSPVAR_FLAG_INT64 ) ? *(int64_t *)ptr : *(int *)ptr;
+		direction = code_getdl( 0 );
+		limit = code_getdl( 0 );
 		label = code_getlb2();
 		i = 0;
-		if ( p1 >= 0 ) {
-			if ( (*ival) >= p2 ) i++;
+		if ( direction >= 0 ) {
+			if ( ival >= limit ) i++;
 		} else {
-			if ( (*ival) <= p2 ) i++;
+			if ( ival <= limit ) i++;
 		}
 		if ( i ) code_setpc( label);
 		break;
@@ -2584,14 +2591,14 @@ static int cmdfunc_prog( int cmd )
 		{
 		unsigned short *label;
 		unsigned short *otbak;
-		p1=code_getdi( 0 );
+		int64_t index = code_getdl( 0 );
 		if ( type != TYPE_PROGCMD ) throw HSPERR_SYNTAX;
 		if ( val >= 0x02 ) throw HSPERR_SYNTAX;	// goto/gosub以外はエラー
 		p2 = 0; p3 = val; otbak = NULL;
 		code_next();
 		while( (exflg&EXFLG_1)==0 ) {
 			label = code_getlb2();
-			if ( p1 == p2 ) {
+			if ( index == p2 ) {
 				if ( p3 ) {
 					otbak = label;			// on～gosub
 				} else {
