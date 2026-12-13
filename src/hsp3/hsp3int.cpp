@@ -891,6 +891,13 @@ static int cmdfunc_intcmd( int cmd )
 			bp = mpval->pt;
 		}
 
+		if ( fl == HSPVAR_FLAG_INT64 ) {
+			// Keep the existing 8/16/32-bit write widths for integer values.
+			p2 = (int)(*(int64_t *)bp);
+			bp = (char *)&p2;
+			fl = HSPVAR_FLAG_INT;
+		}
+
 		if ( cmd == 0x1a ) {
 			switch( fl ) {
 			case HSPVAR_FLAG_INT:
