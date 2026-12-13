@@ -529,7 +529,6 @@ Other commands
 	;		ansln.x : lnidx値
 	;		ansbuf  : 結果index (note形式)
 	;
-	mref _stat,64
 	a=_p1					; 変数a = パラメータ1
 	;
 	dim ansln,$1000				; サーチ結果lineバッファ(4096)
@@ -558,9 +557,8 @@ Other commands
 	goto *idsrc
 
 *chkfin
-	_stat = lnnum
 	ih_ansbuf@ = ansbuf
-	return
+	return lnnum
 
 
 

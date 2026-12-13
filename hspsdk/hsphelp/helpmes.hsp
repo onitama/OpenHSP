@@ -22,13 +22,9 @@
 		end
 	}
 
-	res=0
-*main
-	if res>1 {
-		mes "[ERROR] No answer ["+s1+"]."
-		end
-	}
-	ihelp_init msg, res			;index build
+	;	The index is rebuilt only when stale, so an installed read-only
+	;	help folder works for unknown keywords too.
+	ihelp_init msg, 0			;index load
 	if stat {
 		mes "[ERROR] Index build failed."
 		end
@@ -42,7 +38,7 @@
 		}
 	}
 
-	ihelp_init msg, res			;index build
+	ihelp_init msg, 0			;index load
 	s2="#"+s1
 	ihelp_find s2
 	if stat>0 {
@@ -52,8 +48,8 @@
 		}
 	}
 
-res++
-	goto *main
+	mes "[ERROR] No answer ["+s1+"]."
+	end
 
 *goanswer
 	mes ih_ans_key+" "+ih_fncprm+"     ["+ih_ans_title+"]"
