@@ -1224,8 +1224,13 @@ void PushFuncPrmI( int num )
 	}
 
 	if ( tflag != TYPE_INUM ) {
-		if ( tflag != TYPE_DNUM ) throw HSPERR_TYPE_MISMATCH;
-		i_val = (int)*(double *)ptr;
+		if ( tflag == TYPE_DNUM ) {
+			i_val = (int)*(double *)ptr;
+		} else if ( tflag == HSPVAR_FLAG_INT64 ) {
+			i_val = (int)*(int64_t *)ptr;
+		} else {
+			throw HSPERR_TYPE_MISMATCH;
+		}
 		ptr = &i_val;
 	}
 	StackPushi( *ptr );
@@ -1261,8 +1266,13 @@ void PushFuncPrmD( int num )
 	}
 
 	if ( tflag != TYPE_DNUM ) {
-		if ( tflag != TYPE_INUM ) throw HSPERR_TYPE_MISMATCH;
-		d_val = (double)*(int *)ptr;
+		if ( tflag == TYPE_INUM ) {
+			d_val = (double)*(int *)ptr;
+		} else if ( tflag == HSPVAR_FLAG_INT64 ) {
+			d_val = (double)*(int64_t *)ptr;
+		} else {
+			throw HSPERR_TYPE_MISMATCH;
+		}
 		ptr = &d_val;
 	}
 	StackPush( TYPE_DNUM, (char *)ptr, sizeof(double) );

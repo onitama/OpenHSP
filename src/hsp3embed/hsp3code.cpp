@@ -793,8 +793,11 @@ int code_geti( void )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
 	if ( mpval->flag != HSPVAR_FLAG_INT ) {
-		if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) throw HSPERR_TYPE_MISMATCH;
-		return (int)(*(double *)(mpval->pt));		// doubleの時はintに変換
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int)(*(double *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (int)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(int *)(mpval->pt);
 }
@@ -808,10 +811,47 @@ int code_getdi( const int defval )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { return defval; }
 	if ( mpval->flag != HSPVAR_FLAG_INT ) {
-		if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) throw HSPERR_TYPE_MISMATCH;
-		return (int)(*(double *)(mpval->pt));		// doubleの時はintに変換
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int)(*(double *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (int)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(int *)(mpval->pt);
+}
+
+
+int64_t code_getl( void )
+{
+	//		数値パラメーターを取得
+	int chk;
+	chk = code_get();
+	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
+	if ( mpval->flag != HSPVAR_FLAG_INT64 ) {
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (int64_t)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int64_t)(*(double *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
+	}
+	return *(int64_t *)(mpval->pt);
+}
+
+
+int64_t code_getdl( const int64_t defval )
+{
+	//		数値パラメーターを取得(デフォルト値あり)
+	int chk;
+	chk = code_get();
+	if ( chk<=PARAM_END ) { return defval; }
+	if ( mpval->flag != HSPVAR_FLAG_INT64 ) {
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (int64_t)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int64_t)(*(double *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
+	}
+	return *(int64_t *)(mpval->pt);
 }
 
 
@@ -823,8 +863,11 @@ double code_getd( void )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
 	if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) {
-		if ( mpval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		return (double)(*(int *)(mpval->pt));		// intの時はdoubleに変換
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (double)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (double)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(double *)(mpval->pt);
 }
@@ -838,8 +881,11 @@ double code_getdd( const double defval )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { return defval; }
 	if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) {
-		if ( mpval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		return (double)(*(int *)(mpval->pt));		// intの時はdoubleに変換
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (double)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (double)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(double *)(mpval->pt);
 }
@@ -2717,6 +2763,10 @@ void code_init( void )
 	//		3.1拡張フィールド
 	exinfo->HspFunc_varname = code_getdebug_varname;
 	exinfo->HspFunc_seekvar = code_getdebug_seekvar;
+
+	//		3.8拡張フィールド
+	exinfo->HspFunc_prm_getl = code_getl;
+	exinfo->HspFunc_prm_getdl = code_getdl;
 
 	//		HSPCTXにコピーする
 	//
