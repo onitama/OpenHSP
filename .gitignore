@@ -15,6 +15,10 @@ start.ax
 /hsp3dish
 /hsp3gp
 /hspcmp
+/helpmes.ax
+/mkindex.ax
+/hsphelp/hsphelp.idx
+/hsphelp_en/hsphelp.idx
 
 # User-specific files
 *.rsuser

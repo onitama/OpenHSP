@@ -10,6 +10,5 @@ sudo apt install -y libcurl4-openssl-dev
 sudo apt install -y libgpiod2 libgpiod-dev
 sudo apt install -y libffi-dev
 make -f makefile.raspbian
-sudo cp hsed.png /usr/share/pixmaps/
-sudo cp hsed.desktop /usr/share/applications/
+sudo make -f makefile.raspbian install
 lxpanelctl restart

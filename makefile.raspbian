@@ -145,3 +145,5 @@ hsed: src/tools/linux/hsed_gtk2.cpp src/tools/linux/supio.cpp
 
 clean:
 	rm -f $(OBJS) $(OBJS_CMP) $(OBJS_CL) $(TARGETS)
+
+include makefile.install
