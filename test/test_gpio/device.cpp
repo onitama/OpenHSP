@@ -76,6 +76,7 @@ int main(int argc, char **argv)
 	assert(control("i2copen", 0x20, 0) == 0 && error().empty());
 	assert(control("gpio", 6, 1) < 0);
 	assert(control("i2cread", 0) == 42 && error().empty());
+	assert(control("i2cclose", 0) == 0 && error().empty());
 	assert(control("i2close", 0) == 0 && error().empty());
 	assert(control("spiopen", 0, 0, 0) == 1);
 	assert(error().find("spiopen") != std::string::npos);

@@ -555,7 +555,8 @@ static int dispatch_devcontrol( char *cmd, int p1, int p2, int p3 )
 	if (( strcmp( cmd, "i2copen" )==0 )||( strcmp( cmd, "I2COPEN" )==0 )) {
 		return device_status_result(I2C_Open(p2, p1), cmd);
 	}
-	if (( strcmp( cmd, "i2close" )==0 )||( strcmp( cmd, "I2CCLOSE" )==0 )) {
+	// i2cclose is the documented name; keep the old i2close spelling working.
+	if (( strcmp( cmd, "i2cclose" )==0 )||( strcmp( cmd, "I2CCLOSE" )==0 )||( strcmp( cmd, "i2close" )==0 )) {
 		I2C_Close( p1 );
 		return 0;
 	}
