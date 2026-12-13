@@ -88,7 +88,12 @@ create and install a local `.deb` package. After building with `make`, run:
 
 	sudo apt install checkinstall
 	sudo checkinstall -D --pkgname=openhsp --pkgversion="$(date +%Y%m%d)" \
-		--nodoc make install
+		--fstrans=no --nodoc make install
+
+`--fstrans=no` disables checkinstall's filesystem translation, which can fail
+to recognize newly created directories on newer systems. With this option,
+`make install` writes directly to the installation prefix while checkinstall
+records the changes and creates the package.
 
 Confirm the package details when prompted. Pass the same `GPIO` setting used
 for building to `make install`. To remove this package, use the package manager
