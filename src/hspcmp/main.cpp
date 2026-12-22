@@ -71,6 +71,7 @@ static 	char *p[] = {
 	"       -r    execute runtime with result",
 	"       -s    output string map",
 	"       -x    select HSP32 runtime",
+	"       -m    compile for Emscripten",
 	"       ---------------------------------",
 	"       -h??? print command help",
 	"       -lk???  print HSP3 keyword list",
@@ -175,7 +176,14 @@ int main( int argc, char *argv[] )
 			case 'm':
 				ppopt |= HSC3_OPT_EMSCRIPTEN; break;
 			case 'o':
-				oname = arg + 2;
+				if ( *(arg + 2) != 0 ) {
+					oname = arg + 2;
+				} else if ( b + 1 < argc ) {
+					oname = argv[++b];
+				} else {
+					printf("hspcmp: -o requires an output filename\n");
+					return 1;
+				}
 				break;
 			case 'e':
 				execobj = 1;
