@@ -18,7 +18,16 @@ CFLAGS = $(CFLAGS_CORE) $(CFLAGS_DEBUG) -DUSE_OBAQ\
 	   -O3 \
 	   -s LEGACY_GL_EMULATION=1
 
+CXXFLAGS = $(CFLAGS_CORE) $(CFLAGS_DEBUG) \
+	   -std=c++17 \
+	   -DUSE_OBAQ \
+	   -s USE_SDL=2 -s USE_SDL_TTF=2 -s USE_SDL_IMAGE=2 -s USE_SDL_MIXER=2 \
+	   -s "SDL2_MIXER_FORMATS=['ogg', 'mp3']" \
+	   -O3 \
+	   -s LEGACY_GL_EMULATION=1
+
 CFLAGS_GP = $(CFLAGS_CORE) $(CFLAGS_DEBUG) \
+		  -std=c++17 \
 		  -s USE_SDL=2 -s USE_SDL_TTF=2 -s USE_SDL_MIXER=2 \
 		  -s "SDL2_MIXER_FORMATS=['ogg', 'mp3']" \
 		  -D_LARGEFILE64_SOURCE -O3\
@@ -26,13 +35,14 @@ CFLAGS_GP = $(CFLAGS_CORE) $(CFLAGS_DEBUG) \
 		  -I src/hsp3dish/emscripten/extlib/include -I src/hsp3dish/extlib/src -I src/hsp3dish/gameplay/src -I src/hsp3dish/win32gp
 
 CFLAGS_EXTLIB = $(CFLAGS_CORE) $(CFLAGS_DEBUG) \
+		  -std=c++17 \
 		  -s ERROR_ON_UNDEFINED_SYMBOLS=0 \
 		  -D_LARGEFILE64_SOURCE -O3\
 		  -I src/hsp3dish/emscripten/extlib/include -I src/hsp3dish/extlib/src -I src/hsp3dish/gameplay/src
 
 LINK_FLAGS_CORE =  -s WASM=1 -s ALLOW_MEMORY_GROWTH=1 \
-	-s "EXPORTED_RUNTIME_METHODS=['addRunDependency', 'removeRunDependency', 'FS_createPreloadedFile', 'FS_createPath', 'ccall', 'cwrap']" \
-	-s "EXPORTED_FUNCTIONS=['_main', '_malloc', '_free']"
+	-sEXPORTED_RUNTIME_METHODS=addRunDependency,removeRunDependency,FS_createPreloadedFile,FS_createPath,ccall,cwrap,HEAPU8,HEAPF32,HEAPF64 \
+	-sEXPORTED_FUNCTIONS=_main,_malloc,_free
 
 LINK_FLAGS = $(LINK_FLAGS_CORE)
 LINK_FLAGS_GP = $(LINK_FLAGS_CORE) \
@@ -43,6 +53,7 @@ OBJS = \
 	src/hsp3/filepack.js.o \
 	src/hsp3/hsp3crypt.js.o \
 	src/hsp3/hsp3utfcnv.js.o \
+	src/hsp3/hsp3pathio.js.o \
 	src/hsp3dish/geometry.js.o \
 	src/hsp3/hsp3.js.o \
 	src/hsp3/hsp3code.js.o \
@@ -55,6 +66,7 @@ OBJS = \
 	src/hsp3/hspvar_label.js.o \
 	src/hsp3/hspvar_str.js.o \
 	src/hsp3/hspvar_struct.js.o \
+	src/hsp3/hspvar_int64.js.o \
 	src/hsp3dish/hspwnd_dish.js.o \
 	src/hsp3dish/hspwnd_obj.js.o \
 	src/hsp3dish/hspwnd_edit.js.o \
@@ -74,6 +86,7 @@ OBJS = \
 	src/hsp3dish/emscripten/fontsystem.js.o \
 	src/hsp3dish/emscripten/hgtex.js.o \
 	src/hsp3dish/emscripten/hgiox.js.o \
+	src/hsp3dish/sdl_key.js.o \
 	src/hsp3dish/emscripten/hsp3dish.js.o \
 	src/hsp3dish/emscripten/main.js.o \
 	src/hsp3dish/emscripten/mmman.js.o \
@@ -86,6 +99,7 @@ OBJS_GP = \
 	src/hsp3/filepack.g.o \
 	src/hsp3/hsp3crypt.g.o \
 	src/hsp3/hsp3utfcnv.g.o \
+	src/hsp3/hsp3pathio.g.o \
 	src/hsp3dish/geometry.g.o \
 	src/hsp3/hsp3.g.o \
 	src/hsp3/hsp3code.g.o \
@@ -98,6 +112,7 @@ OBJS_GP = \
 	src/hsp3/hspvar_label.g.o \
 	src/hsp3/hspvar_str.g.o \
 	src/hsp3/hspvar_struct.g.o \
+	src/hsp3/hspvar_int64.g.o \
 	src/hsp3dish/hspwnd_dish.g.o \
 	src/hsp3dish/hspwnd_obj.g.o \
 	src/hsp3dish/hspwnd_edit.g.o \
@@ -118,6 +133,7 @@ OBJS_GP = \
 	src/hsp3dish/emscripten/fontsystem.g.o \
 	src/hsp3dish/emscripten/hgtex.g.o \
 	src/hsp3dish/win32gp/hgiox.g.o \
+	src/hsp3dish/sdl_key.g.o \
 	src/hsp3dish/emscripten/hsp3dish.g.o \
 	src/hsp3dish/emscripten/main.g.o \
 	src/hsp3dish/emscripten/mmman.g.o \
@@ -419,6 +435,10 @@ OBJS_BULLET_DYNAMICS = \
 	src/hsp3dish/extlib/src/BulletDynamics/Vehicle/btRaycastVehicle.g.o \
 	src/hsp3dish/extlib/src/BulletDynamics/Vehicle/btWheelInfo.g.o
 
+JS_LILBS = \
+	src/hsp3/emscripten/utils.js \
+	src/hsp3dish/emscripten/license.js \
+
 LIBS =
 LIBS_GP = \
 	libgameplay.js.a \
@@ -432,12 +452,14 @@ all: $(TARGETS)
 
 .SUFFIXES: .cpp
 
-hsp3dish.js: $(OBJS) src/hsp3dish/emscripten/license.js
-	$(CXX) $(CFLAGS) $(LINK_FLAGS) $(OBJS) -o $@ $(LIBS) \
+hsp3dish.js: $(OBJS) $(JS_LILBS)
+	$(CXX) $(CXXFLAGS) $(LINK_FLAGS) $(OBJS) -o $@ $(LIBS) \
+	--post-js src/hsp3/emscripten/utils.js \
 	--extern-pre-js src/hsp3dish/emscripten/license.js
 
-hsp3dish-gp.js: $(OBJS_GP) $(LIBS_GP) src/hsp3dish/emscripten/license.js
+hsp3dish-gp.js: $(OBJS_GP) $(LIBS_GP) $(JS_LILBS)
 	$(CXX) $(CFLAGS_GP) $(LINK_FLAGS_GP) $(OBJS_GP) $(LIBS_GP) -o hsp3dish-gp.js \
+	--post-js src/hsp3/emscripten/utils.js \
 	--extern-pre-js src/hsp3dish/emscripten/license.js
 
 libgameplay.js.a: $(OBJS_GAMEPLAY)
@@ -460,17 +482,16 @@ libLinearMath.js.a: $(OBJS_LINEAR_MATH)
 	echo $(CC) $(CFLAGS) -c $< -o $*.js.o
 	$(CC) $(CFLAGS) -c $< -o $*.js.o
 %.js.o: %.cpp
-	echo $(CC) $(CFLAGS) -c $< -o $*.js.o
-	$(CXX) $(CFLAGS) -c $< -o $*.js.o
+	echo $(CC) $(CXXFLAGS) -c $< -o $*.js.o
+	$(CXX) $(CXXFLAGS) -c $< -o $*.js.o
 
 
 %.g.o: %.c
 	echo $(CC) $(CFLAGS_GP) -std=c11 -c $< -o $*.g.o
 	$(CC) $(CFLAGS_GP) -std=c11 -c $< -o $*.g.o
 %.g.o: %.cpp
-	echo $(CC) $(CFLAGS_GP) -std=c++11 -c $< -o $*.g.o
-	$(CXX) $(CFLAGS_GP) -std=c++11 -c $< -o $*.g.o
+	echo $(CC) $(CFLAGS_GP) -std=c++17 -c $< -o $*.g.o
+	$(CXX) $(CFLAGS_GP) -std=c++17 -c $< -o $*.g.o
 
 clean:
 	rm -f $(OBJS) $(OBJS_GP) $(OBJS_GAMEPLAY) $(TARGETS)
-

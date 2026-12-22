@@ -14,6 +14,7 @@
 #include <limits.h>
 
 #include "hsp3config.h"
+#include "hsp3struct.h"
 
 #ifdef HSPRANDMT
 #include <random>
@@ -25,6 +26,7 @@
 #endif
 
 #include "supio.h"
+#include "hsp3pathio.h"
 #include "dpmread.h"
 #include "strbuf.h"
 #include "strnote.h"
@@ -641,8 +643,21 @@ static char *cnvformat( void )
 			break;
 		case 'f': case 'e': case 'E': case 'g': case 'G':
 			val_type = HSPVAR_FLAG_DOUBLE;
-			val_ptr = HspVarCoreCnvPtr( mpval, HSPVAR_FLAG_DOUBLE );
+			val_ptr = HspVarCoreCnvPtr(mpval, HSPVAR_FLAG_DOUBLE);
 			break;
+		case 'l':
+			if (*fp == 'l') {
+				int chk = fp[1];
+				if ((chk == 'd') || (chk == 'D') || (chk == 'u') || (chk == 'U') || (chk == 'x') || (chk == 'X')) {
+					memcpy(fmt + i + 1, fp, 3);
+					fmt[i + 4] = 0;
+					fp+=3;
+					val_type = HSPVAR_FLAG_INT64;
+					val_ptr = HspVarCoreCnvPtr(mpval, HSPVAR_FLAG_INT64);
+					break;
+				}
+			}
+			throw HSPERR_INVALID_FUNCPARAM;
 		case 's':
 			val_type = HSPVAR_FLAG_STR;
 			val_ptr = HspVarCoreCnvPtr( mpval, HSPVAR_FLAG_STR );
@@ -657,9 +672,14 @@ static char *cnvformat( void )
 			int space = capacity - len - 1;
 			if ( val_type == HSPVAR_FLAG_INT ) {
 				n = SNPRINTF( p + len, space, fmt, *(int *)val_ptr );
-			} else if ( val_type == HSPVAR_FLAG_DOUBLE ) {
-				n = SNPRINTF( p + len, space, fmt, *(HSPREAL *)val_ptr );
-			} else {
+			}
+			else if (val_type == HSPVAR_FLAG_DOUBLE) {
+				n = SNPRINTF(p + len, space, fmt, *(HSPREAL*)val_ptr);
+			}
+			else if (val_type == HSPVAR_FLAG_INT64) {
+				n = SNPRINTF(p + len, space, fmt, *(int64_t *)val_ptr);
+			}
+			else {
 				n = SNPRINTF( p + len, space, fmt, (char *)val_ptr );
 			}
 
@@ -811,17 +831,23 @@ static int cmdfunc_intcmd( int cmd )
 		PVal *pval;
 		char *ptr;
 		int size;
-		int tmpsize;
+		HSPPTRINT tmpsize;
+		HSPPTRINT ep1, ep2;
 		code_event( HSPEVENT_FNAME, 0, 0, code_gets() );
 		ptr = code_getvptr( &pval, &size );
-		p1 = code_getdi( -1 );
-		p2 = code_getdi( -1 );
-		if (( p1 < 0 )||( p1 > size )) p1 = size;
+#ifdef HSP64
+		ep1 = (HSPPTRINT)code_getdl( -1 );
+		ep2 = (HSPPTRINT)code_getdl( -1 );
+#else
+		ep1 = (HSPPTRINT)code_getdi(-1);
+		ep2 = (HSPPTRINT)code_getdi(-1);
+#endif
+		if (( ep1 < 0 )||( ep1 > size )) ep1 = size;
 		if ( cmd == 0x16 ) {
-			tmpsize = p2;if ( tmpsize<0 ) tmpsize = 0;
-			code_event( HSPEVENT_FREAD, tmpsize, p1, ptr );
+			tmpsize = ep2;if ( tmpsize<0 ) tmpsize = 0;
+			code_event( HSPEVENT_FREAD, tmpsize, ep1, ptr );
 		} else {
-			code_event( HSPEVENT_FWRITE, p2, p1, ptr );
+			code_event( HSPEVENT_FWRITE, ep2, ep1, ptr );
 		}
 		break;
 		}
@@ -1032,19 +1058,20 @@ static int cmdfunc_intcmd( int cmd )
 		break;
 	case 0x25:								// noteload
 		{
-		int size;
+		HSPPTRINT size;
+		int64_t ep1;
 		char *ptr;
 		char *pdat;
 
 		code_event( HSPEVENT_FNAME, 0, 0, code_gets() );
-		p1 = code_getdi( -1 );
+		ep1 = code_getdl( -1 );
 		code_event( HSPEVENT_FEXIST, 0, 0, NULL );
 		size = ctx->strsize;
 		if ( size < 0 ) throw HSPERR_FILE_IO;
-		if ( p1>=0 ) if ( size >= p1 ) { ctx->strsize = size = p1; }
+		if ( ep1>=0 ) if ( size >= ep1 ) { ctx->strsize = size = (HSPPTRINT)ep1; }
 
 		pdat = note_update();
-		HspVarCoreAllocBlock( ctx->note_pval, (PDAT *)pdat, size+1 );
+		HspVarCoreAllocBlock( ctx->note_pval, (PDAT *)pdat, (int)size+1 );
 		ptr = (char *)note_update();
 		code_event( HSPEVENT_FREAD, 0, size, ptr );
 		ptr[size] = 0;
@@ -1366,6 +1393,7 @@ static int cmdfunc_intcmd( int cmd )
 }
 
 static int reffunc_intfunc_ivalue;
+static int64_t reffunc_intfunc_lvalue;
 static HSPREAL reffunc_intfunc_value;
 
 static void *reffunc_intfunc( int *type_res, int arg )
@@ -1391,6 +1419,7 @@ static void *reffunc_intfunc( int *type_res, int arg )
 	//		0～255   : int
 	//		256～383 : string
 	//		384～511 : double(HSPREAL)
+	//		512～639 : int64
 	//
 	switch( arg>>7 ) {
 		case 2:										// 返値がstr
@@ -1400,6 +1429,10 @@ static void *reffunc_intfunc( int *type_res, int arg )
 		case 3:										// 返値がdouble
 			*type_res = HSPVAR_FLAG_DOUBLE;			// 返値のタイプを指定する
 			ptr = &reffunc_intfunc_value;			// 返値のポインタ
+			break;
+		case 4:										// 返値がint64
+			*type_res = HSPVAR_FLAG_INT64;			// 返値のタイプを指定する
+			ptr = &reffunc_intfunc_lvalue;			// 返値のポインタ
 			break;
 		default:									// 返値がint
 			*type_res = HSPVAR_FLAG_INT;			// 返値のタイプを指定する
@@ -1513,14 +1546,26 @@ static void *reffunc_intfunc( int *type_res, int arg )
 		STRUCTDAT *st;
 		if ( *type == TYPE_DLLFUNC ) {
 			st = &(ctx->mem_finfo[ *val ]);
+#ifdef HSP64
+			reffunc_intfunc_lvalue = (int64_t)(st->proc);
+			*type_res = HSPVAR_FLAG_INT64;
+			ptr = &reffunc_intfunc_lvalue;
+#else
 			reffunc_intfunc_ivalue = (int)(size_t)(st->proc);
+#endif
 			code_next();
 			break;
 		}
 		aptr = code_getva( &pval );
 		pdat = HspVarCorePtrAPTR( pval, aptr );
+#ifdef HSP64
+		reffunc_intfunc_lvalue = (int64_t)(pdat);
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+#else
 		reffunc_intfunc_ivalue = (int)(size_t)(pdat);
-		HspVarCoreGetBlockSize(pval, pdat, &ctx->strsize);
+#endif
+		HspVarCoreGetBlockSize(pval, pdat, (int *) & ctx->strsize);
 		break;
 		}
 	case 0x00d:								// varuse
@@ -1628,7 +1673,6 @@ static void *reffunc_intfunc( int *type_res, int arg )
 		break;
 		}
 
-
 	// str function
 	case 0x100:								// str
 		{
@@ -1678,25 +1722,13 @@ static void *reffunc_intfunc( int *type_res, int arg )
 	case 0x104:								// getpath
 		{
 		char *p;
-		char pathname[HSP_MAX_PATH];
-#if defined(HSPWIN)&&defined(HSPUTF8)
-		HSPAPICHAR *hactmp1 = 0;
-		HSPAPICHAR pw[HSP_MAX_PATH];
-		HSPCHAR *hctmp1 = 0;
-		p = ctx->stmp;
-		strncpy( pathname, code_gets(), HSP_MAX_PATH-1 );
+		const char* source = code_gets();
+		std::string pathname = source != NULL ? source : "";
+		std::string path_result;
 		p1=code_geti();
-		getpathW( chartoapichar(pathname,&hactmp1), pw, p1 );
-		freehac(&hactmp1);
-		apichartohspchar(pw, &hctmp1);
-		strncpy(p, hctmp1, HSP_MAX_PATH - 1);
-		freehc(&hctmp1);
-#else
-		p = ctx->stmp;
-		strncpy( pathname, code_gets(), HSP_MAX_PATH-1 );
-		p1=code_geti();
-		getpath( pathname, p, p1 );
-#endif
+		if (!getpath(pathname, path_result, p1)) path_result.clear();
+		p = code_stmp((int)path_result.size() + 1);
+		memcpy(p, path_result.c_str(), path_result.size() + 1);
 		ptr = p;
 		break;
 		}
@@ -1799,6 +1831,17 @@ static void *reffunc_intfunc( int *type_res, int arg )
 		}
 		break;
 
+	// int64 functions
+	case 0x200:								// int64
+		{
+		int64_t *ip;
+		chk = code_get();
+		if ( chk <= PARAM_END ) { throw HSPERR_INVALID_FUNCPARAM; }
+		ip = (int64_t *)HspVarCoreCnvPtr( mpval, HSPVAR_FLAG_INT64 );
+		reffunc_intfunc_lvalue = *ip;
+		break;
+		}
+
 	default:
 		throw HSPERR_UNSUPPORTED_FUNCTION;
 	}
@@ -1845,5 +1888,3 @@ void hsp3typeinit_intfunc( HSP3TYPEINFO *info )
 {
 	info->reffunc = reffunc_intfunc;
 }
-
-

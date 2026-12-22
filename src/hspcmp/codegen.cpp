@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <filesystem>
 
 #include "../hsp3/hsp3config.h"
 #include "../hsp3/hsp3debug.h"
@@ -21,6 +22,10 @@
 #include "comutil.h"
 
 #include "errormsg.h"
+
+namespace {
+namespace fs = std::filesystem;
+}
 
 //-------------------------------------------------------------
 //		Routines
@@ -55,6 +60,18 @@ void CToken::CalcCG_token_exprbeg_redo( void )
 static int is_statement_end( int type )
 {
 	return ( type == TK_SEPARATE )||( type == TK_EOL )||( type == TK_EOF );
+}
+
+static void put_int64_literal_as_func( CToken *self, int64_t value, int exflag )
+{
+	char literal[32];
+
+	// Keep AX compatibility by lowering int64 literals to the existing int64() builtin call.
+	snprintf( literal, sizeof(literal), "%lld", (long long)value );
+	self->PutCS( TYPE_INTFUNC, 0x200, exflag );
+	self->PutCS( TYPE_MARK, '(', 0 );
+	self->PutCS( TYPE_STRING, self->PutDS( literal ), 0 );
+	self->PutCS( TYPE_MARK, ')', 0 );
 }
 
 
@@ -137,6 +154,12 @@ void CToken::CalcCG_factor( void )
 		return;
 	case TK_DNUM:
 		PutCS( TYPE_DNUM, val_d, texflag );
+		texflag = 0;
+		CalcCG_token();
+		calccount++;
+		return;
+	case TK_INT64:
+		put_int64_literal_as_func( this, val64, texflag );
 		texflag = 0;
 		CalcCG_token();
 		calccount++;
@@ -259,7 +282,7 @@ void CToken::CalcCG_compare( void )
 	int op;
 	CalcCG_shift();
 
-	while( 
+	while(
 		(ttype=='<')||(ttype=='>')||(ttype=='=')||(ttype=='!')||
 		(ttype==0x61)||(ttype==0x62)) {
 		op=ttype; CalcCG_token_exprbeg();
@@ -538,7 +561,7 @@ char *CToken::GetTokenCG( char *str, int option )
 		char *p;
 		vs++; cg_str = (char *)vs;
 		p = PickStringCG( (char *)vs, 0x27 );
-		ttype = TK_NUM; 
+		ttype = TK_NUM;
 		val = ((unsigned char *)cg_str)[0];
 		return p;
 	}
@@ -570,6 +593,12 @@ char *CToken::GetTokenCG( char *str, int option )
 			vs++;
 		}
 		cg_str[a]=0;
+		if ( *vs=='l' || *vs=='L' ) {
+			vs++;
+			val64 = strtoull_as_int64( (char *)cg_str, 16 );
+			ttype = TK_INT64;
+			return (char *)vs;
+		}
 		ttype = TK_NUM;
 		return (char *)vs;
 	}
@@ -586,6 +615,12 @@ char *CToken::GetTokenCG( char *str, int option )
 			vs++;
 		}
 		cg_str[a]=0;
+		if ( *vs=='l' || *vs=='L' ) {
+			vs++;
+			val64 = strtoull_as_int64( (char *)cg_str, 2 );
+			ttype = TK_INT64;
+			return (char *)vs;
+		}
 		ttype = TK_NUM;
 		return (char *)vs;
 	}
@@ -639,8 +674,16 @@ char *CToken::GetTokenCG( char *str, int option )
 			}
 			s2[a++]=a1;vs++;
 		}
-		if (( a1=='f' )||( a1=='d' )) { chk = 1; vs++; }
-		if ( a1=='e' ) {						// 指数部を取り込む
+		if (( a1=='f' )||( a1=='F' )||( a1=='d' )||( a1=='D' )) { chk = 1; vs++; }
+		if ( a1=='l' || a1=='L' ) {			// int64 suffix
+			s2[a]=0;
+			val64 = strtoll( (char *)s2, nullptr, 10 );
+			if ( is_negative_number ) val64 = -val64;
+			ttype = TK_INT64;
+			vs++;
+			return (char *)vs;
+		}
+		if ( a1=='e' || a1=='E' ) {						// 指数部を取り込む
 			chk = 1;
 			s2[a++] = 'e';
 			vs++;
@@ -1437,7 +1480,7 @@ void CToken::GenerateCodeLET( int id, bool first )
 	default:
 		break;
 	}
-	
+
 	if (( ttype == TK_NONE )&&( val == '=' )) {
 		GetTokenCG( GETTOKEN_DEFAULT );
 	}
@@ -1451,7 +1494,6 @@ void CToken::GenerateCodePP_regcmd( void )
 	//
 	char cmd[1024];
 	char cmd2[1024];
-	cg_pptype = cg_typecnt;
 	cmd[0] = 0;
 
 	GetTokenCG( GETTOKEN_DEFAULT );
@@ -1474,10 +1516,11 @@ void CToken::GenerateCodePP_regcmd( void )
 		}
 
 		PutHPI( HPIDAT_FLAG_TYPEFUNC, 0, cmd2, cmd );
+		cg_pptype = cg_typecnt;
 		cg_typecnt++;
 		break;
 	case TK_NUM:
-		PutHPI( HPIDAT_FLAG_SELFFUNC, 0, "", "" );
+		//PutHPI( HPIDAT_FLAG_SELFFUNC, 0, "", "" );
 		cg_pptype = val;
 		break;
 	case TK_NONE:
@@ -1511,7 +1554,7 @@ void CToken::GenerateCodePP_cmd( void )
 	if ( ttype != TK_NUM ) throw CGERROR_PP_NO_REGCMD;
 	id = val;
 
-	id = lb->Regist( cmd, cg_pptype, id , cg_orgfilefull, cg_orgline );
+	id = lb->Regist( cmd, cg_pptype, id , cg_orgfilefull.c_str(), cg_orgline );
 	GenerateLabelListAndTag(id, LABBUF_FLAG_EXCMD);
 	//Mesf( "#%x:%d [%s]",cg_pptype, id, cmd );
 }
@@ -1572,7 +1615,7 @@ void CToken::GenerateCodePP_usecom( void )
 
 	PutStructStart();
 	prmid = PutStructEndDll( "*", cg_libindex, STRUCTPRM_SUBID_COMOBJ, -1 );
-	int id = lb->Regist( libname, TYPE_DLLCTRL, prmid | TYPE_OFFSET_COMOBJ, cg_orgfilefull, cg_orgline );
+	int id = lb->Regist( libname, TYPE_DLLCTRL, prmid | TYPE_OFFSET_COMOBJ, cg_orgfilefull.c_str(), cg_orgline );
 	GenerateLabelListAndTag(id, LABBUF_FLAG_EXCMD);
 
 	//Mesf( "#usecom %s [%s][%s]",libname,clsname,iidname );
@@ -1630,10 +1673,15 @@ void CToken::GenerateCodePP_func( int deftype )
 	}
 	if ( cg_libmode != CG_LIBMODE_DLL ) throw CGERROR_PP_NO_USELIB;
 
-	switch( ttype ) {
+	switch (ttype) {
 	case TK_OBJ:
-		sprintf( fname,"_%s@16",cg_str );
-		warn = 1;
+		if (hed_option & HEDINFO_HSP64) {
+			strncpy(fname, cg_str, 1023);
+		}
+		else {
+			sprintf(fname, "_%s@16", cg_str);
+			warn = 1;
+		}
 		break;
 	case TK_STRING:
 		strncpy( fname, cg_str, 1023 );
@@ -1650,7 +1698,12 @@ void CToken::GenerateCodePP_func( int deftype )
 	if ( ttype == TK_NUM ) {
 		int p1,p2,p3,p4,c1;
 		warn = 1;
-		p1 = p2 = p3 = p4 = MPTYPE_INUM;
+		if (hed_option & HEDINFO_HSP64) {
+			p1 = p2 = p3 = p4 = MPTYPE_INT64;
+		}
+		else {
+			p1 = p2 = p3 = p4 = MPTYPE_INUM;
+		}
 		c1 = val & 3;
 		if ( c1 == 1 ) p1 = MPTYPE_PVARPTR;
 		if ( c1 == 2 ) p1 = MPTYPE_PBMSCR;
@@ -1704,7 +1757,7 @@ void CToken::GenerateCodePP_func( int deftype )
 		//Mesf( "Warning:Old func expression [%s]", fbase );
 	}
 	i = PutStructEndDll( fname, cg_libindex, subid, otflag );
-	int id = lb->Regist( fbase, TYPE_DLLFUNC, i, cg_orgfilefull, cg_orgline );
+	int id = lb->Regist( fbase, TYPE_DLLFUNC, i, cg_orgfilefull.c_str(), cg_orgline );
 	GenerateLabelListAndTag(id, LABBUF_FLAG_EXCMD);
 
 	//Mesf( "#func [%s][%s][%d]",fbase, fname, i );
@@ -1756,7 +1809,7 @@ void CToken::GenerateCodePP_comfunc( void )
 	}
 	subid = STRUCTPRM_SUBID_COMOBJ;
 	i = PutStructEndDll( "*", cg_libindex, subid, imp_index );
-	int id = lb->Regist(fbase, TYPE_DLLCTRL, i | TYPE_OFFSET_COMOBJ, cg_orgfilefull, cg_orgline);
+	int id = lb->Regist(fbase, TYPE_DLLCTRL, i | TYPE_OFFSET_COMOBJ, cg_orgfilefull.c_str(), cg_orgline);
 	GenerateLabelListAndTag(id, LABBUF_FLAG_EXCMD);
 
 	//Mesf( "#comfunc [%s][%d][%d]",fbase, imp_index, i );
@@ -1769,7 +1822,7 @@ int CToken::GetParameterTypeCG( char *name )
 	//
 	if ( !strcmp( cg_str,"int" ) ) return MPTYPE_INUM;
 	if ( !strcmp( cg_str,"var" ) ) return MPTYPE_SINGLEVAR;
-	if ( !strcmp( cg_str,"val" ) ) { 
+	if ( !strcmp( cg_str,"val" ) ) {
 #ifdef JPNMSG
 		Mesf( "警告:古いdeffunc表記があります 行%d.[%s]", cg_orgline, name );
 #else
@@ -1780,6 +1833,8 @@ int CToken::GetParameterTypeCG( char *name )
 	if ( !strcmp( cg_str,"str" ) ) return MPTYPE_LOCALSTRING;
 	if ( !strcmp( cg_str,"double" ) ) return MPTYPE_DNUM;
 	if ( !strcmp( cg_str,"label" ) ) return MPTYPE_LABEL;
+	if ( !strcmp( cg_str,"int64" ) ) return MPTYPE_INT64;
+	if ( !strcmp( cg_str,"float" ) ) return MPTYPE_FLOAT;
 	if ( !strcmp( cg_str,"local" ) ) return MPTYPE_LOCALVAR;
 	if ( !strcmp( cg_str,"array" ) ) return MPTYPE_ARRAYVAR;
 	if ( !strcmp( cg_str,"modvar" ) ) return MPTYPE_MODULEVAR;
@@ -1799,6 +1854,7 @@ int CToken::GetParameterStructTypeCG( char *name )
 	if ( !strcmp( cg_str,"str" ) ) return MPTYPE_LOCALSTRING;
 	if ( !strcmp( cg_str,"double" ) ) return MPTYPE_DNUM;
 	if ( !strcmp( cg_str,"label" ) ) return MPTYPE_LABEL;
+	if ( !strcmp( cg_str,"int64" ) ) return MPTYPE_INT64;
 	if ( !strcmp( cg_str,"float" ) ) return MPTYPE_FLOAT;
 	return MPTYPE_NONE;
 }
@@ -1813,6 +1869,7 @@ int CToken::GetParameterFuncTypeCG( char *name )
 	if ( !strcmp( cg_str,"str" ) ) return MPTYPE_LOCALSTRING;
 	if ( !strcmp( cg_str,"double" ) ) return MPTYPE_DNUM;
 //	if ( !strcmp( cg_str,"label" ) ) return MPTYPE_LABEL;
+	if ( !strcmp( cg_str,"int64" ) ) return MPTYPE_INT64;
 	if ( !strcmp( cg_str,"float" ) ) return MPTYPE_FLOAT;
 	if ( !strcmp( cg_str,"pval" ) ) return MPTYPE_PPVAL;
 	if ( !strcmp( cg_str,"bmscr" ) ) return MPTYPE_PBMSCR;
@@ -1843,6 +1900,7 @@ int CToken::GetParameterResTypeCG( char *name )
 	if ( !strcmp( cg_str,"str" ) ) return MPTYPE_STRING;
 	if ( !strcmp( cg_str,"double" ) ) return MPTYPE_DNUM;
 	if ( !strcmp( cg_str,"label" ) ) return MPTYPE_LABEL;
+	if ( !strcmp( cg_str,"int64" ) ) return MPTYPE_INT64;
 	if ( !strcmp( cg_str,"float" ) ) return MPTYPE_FLOAT;
 	return MPTYPE_NONE;
 }
@@ -1946,7 +2004,7 @@ void CToken::GenerateCodePP_deffunc0( int is_command )
 					CG_MesLabelDefinition(i);
 					throw CGERROR_PP_ALREADY_USE_PARAM;
 				}
-				i = lb->Regist( cg_str, TYPE_STRUCT, prmid, cg_orgfilefull, cg_orgline );
+				i = lb->Regist( cg_str, TYPE_STRUCT, prmid, cg_orgfilefull.c_str(), cg_orgline );
 				cg_localstruct[ cg_localcur++ ] = i;
 				GetTokenCG( GETTOKEN_DEFAULT );
 			}
@@ -1960,9 +2018,9 @@ void CToken::GenerateCodePP_deffunc0( int is_command )
 	ot = PutOT( GetCS() );
 	if ( index == -1 ) {
 		index = GET_FI_SIZE();
-		fi_buf->PreparePtr( sizeof(HED_STRUCTDAT) );
+		if (fi_buf->PreparePtr( sizeof(HED_STRUCTDAT) ) == NULL) throw CGERROR_FATAL;
 		if ( regflag ) {
-			lb->Regist( funcname, TYPE_MODCMD, index, cg_orgfilefull, cg_orgline);
+			lb->Regist( funcname, TYPE_MODCMD, index, cg_orgfilefull.c_str(), cg_orgline);
 		}
 	}
 	if ( label_id >= 0 ) {
@@ -2032,7 +2090,7 @@ void CToken::GenerateCodePP_struct( void )
 
 	PutStructStart();
 	prmid = PutStructParamTag();					// modinit用のTAG
-	lb->Regist( funcname, TYPE_STRUCT, prmid, cg_orgfilefull, cg_orgline);
+	lb->Regist( funcname, TYPE_STRUCT, prmid, cg_orgfilefull.c_str(), cg_orgline);
 	//Mesf( "%d:%s",prmid, funcname );
 
 	while(1) {
@@ -2051,7 +2109,7 @@ void CToken::GenerateCodePP_struct( void )
 		if ( i >= 0 ) {
 			CG_MesLabelDefinition(i); throw CGERROR_PP_ALREADY_USE_PARAM;
 		}
-		lb->Regist( cg_str, TYPE_STRUCT, prmid, cg_orgfilefull, cg_orgline);
+		lb->Regist( cg_str, TYPE_STRUCT, prmid, cg_orgfilefull.c_str(), cg_orgline);
 
 		GetTokenCG( GETTOKEN_DEFAULT );
 		if ( ttype >= TK_EOL ) break;
@@ -2064,7 +2122,7 @@ void CToken::GenerateCodePP_struct( void )
 
 void CToken::GenerateCodePP_defvars( int fixedvalue )
 {
-	//		HSP3Codeを展開する(var,varint,vardouble,varstr)
+	//		HSP3Codeを展開する(var,varint,vardouble,varstr...)
 	//
 	int id;
 	int prms;
@@ -2106,7 +2164,7 @@ int CToken::SetVarsFixed( char *varname, int fixedvalue )
 	int id;
 	id = lb->Search( varname );
 	if ( id < 0 ) {
-		id = lb->Regist( varname, TYPE_VAR, cg_valcnt, cg_orgfilefull, cg_orgline);
+		id = lb->Regist( varname, TYPE_VAR, cg_valcnt, cg_orgfilefull.c_str(), cg_orgline);
 		cg_valcnt++;
 	}
 	if (fixedvalue != LAB_TYPEFIX_NONE) {
@@ -2126,7 +2184,7 @@ void CToken::GenerateCodePP( char *buf )
 	int i;
 	GetTokenCG( GETTOKEN_DEFAULT );					// 最初の'#'を読み飛ばし
 	if (*cg_ptr != PickNextCodeCG()) {
-		// preprocesser command "#" 
+		// preprocesser command "#"
 		throw CGERROR_UNKNOWN;
 	}
 	GetTokenCG( GETTOKEN_DEFAULT );
@@ -2138,8 +2196,20 @@ void CToken::GenerateCodePP( char *buf )
 		cg_orgline = val;
 		GetTokenCG( GETTOKEN_DEFAULT );
 		if ( ttype == TK_STRING ) {
-			strcpy(cg_orgfilefull, cg_str);
-			getpath(cg_orgfilefull,cg_orgfile,8);
+			std::string cg_orgfile_utf8 = cg_str;
+#if defined(HSPWIN) && defined(HSP_PATHIO_UTF8) && !defined(HSPUTF8)
+			if (!pp_utf8) {
+				std::string converted_path;
+				if (hsp_path_from_ansi(converted_path, hsp_path::ansi_view(cg_str)) != 0) {
+					throw CGERROR_PP_BAD_SOURCE_PATH;
+				}
+				cg_orgfile_utf8 = converted_path;
+			}
+#endif
+			cg_orgfilefull = cg_orgfile_utf8;
+			if (!getpath(cg_orgfile_utf8, cg_orgfile, 8)) {
+				throw CGERROR_PP_BAD_SOURCE_PATH;
+			}
 			if ( cg_debug ) {
 				i = PutDSBuf( cg_str );
 				PutDI( 254, i, cg_orgline );				// ファイル名をデバッグ情報として登録
@@ -2179,6 +2249,7 @@ void CToken::GenerateCodePP( char *buf )
 	if ( !strcmp(cg_str, "varlabel") ) { GenerateCodePP_defvars(LAB_TYPEFIX_LABEL); return; }
 	if ( !strcmp( cg_str, "varstr") ) { GenerateCodePP_defvars(LAB_TYPEFIX_STR); return; }
 	if ( !strcmp( cg_str,"vardouble" ) ) { GenerateCodePP_defvars( LAB_TYPEFIX_DOUBLE ); return; }
+	if ( !strcmp(cg_str, "varint64" ) ) { GenerateCodePP_defvars(LAB_TYPEFIX_INT64); return; }
 	if ( !strcmp( cg_str, "varmod") ) { GenerateCodePP_defvars(LAB_TYPEFIX_STRUCT); return; }
 }
 
@@ -2264,12 +2335,12 @@ int CToken::GenerateCodeSub( void )
 				LABOBJ *lab;
 				lab = lb->GetLabel( i );
 				if ( lab->type != TYPE_XLABEL ) throw CGERROR_LABELEXIST;
-				lb->SetDefinition(i, cg_orgfilefull, cg_orgline);
+				lb->SetDefinition(i, cg_orgfilefull.c_str(), cg_orgline);
 				GenerateLabelListAndTag(i, LABBUF_FLAG_LABEL);
 				SetOT( lb->GetOpt(i), GetCS() );
-				lab->type = TYPE_LABEL; 
+				lab->type = TYPE_LABEL;
 			} else {
-				i = lb->Regist( cg_str, TYPE_LABEL, ot_buf->GetSize() / sizeof(int), cg_orgfilefull, cg_orgline );
+				i = lb->Regist( cg_str, TYPE_LABEL, ot_buf->GetSize() / sizeof(int), cg_orgfilefull.c_str(), cg_orgline );
 				GenerateLabelListAndTag(i, LABBUF_FLAG_LABEL);
 				PutOT( GetCS() );
 			}
@@ -2369,7 +2440,7 @@ int CToken::GenerateCodeBlock( void )
 				id = lb->Search( cg_str );
 				if ( id >= 0 ) {
 					if (( lb->GetType(id)==TYPE_CMPCMD )&&( lb->GetOpt(id)==1 )) {
-						//ifscope[iflev-1] = CG_IFCHECK_LINE;					// line scope on	
+						//ifscope[iflev-1] = CG_IFCHECK_LINE;					// line scope on
 						ff = 1;
 					}
 				}
@@ -2407,13 +2478,13 @@ void CToken::ResetGenerator(unsigned char *ptr)
 	line = 0;
 	cg_flag = CG_FLAG_ENABLE;
 	cg_valcnt = 0;
-	cg_typecnt = HSP3_TYPE_USER;
+	cg_typecnt = HSP3_TYPE_PLUGIN;
 	cg_pptype = -1;
 	cg_iflev = 0;
 	cg_wp = ptr;
 	cg_ptr = GetLineCG();
-	cg_orgfile[0] = 0;
-	cg_orgfilefull[0] = 0;
+	cg_orgfile.clear();
+	cg_orgfilefull.clear();
 	cg_libindex = -1;
 	cg_libmode = CG_LIBMODE_NONE;
 	cg_lastcs = 0;
@@ -2461,7 +2532,7 @@ int CToken::GenerateCodeMain( CMemBuf *buf )
 				errend++;
 			}
 		}
-		
+
 		//		関数未処理チェック
 		for( a=0; a<GET_FI_SIZE(); a++ ) {
 			if ( GET_FI(a)->index == STRUCTDAT_INDEX_DUMMY ) {
@@ -2473,8 +2544,8 @@ int CToken::GenerateCodeMain( CMemBuf *buf )
 				errend++;
 			}
 		}
-		
-		//      ブレース対応チェック 
+
+		//      ブレース対応チェック
 		if ( iflev > 0 ) {
 #ifdef JPNMSG
 				Mesf( "#波括弧が閉じられていません" );
@@ -2561,7 +2632,7 @@ void CToken::PutCSSymbol( int label_id, int exflag )
 	if ( type == TYPE_MODCMD && value == -1 ) {
 		int id = *(int *)lb->GetData2(label_id);
 		tmp_lb->AddReference( id );
-		
+
 		HED_STRUCTDAT st = { STRUCTDAT_INDEX_DUMMY };
 		st.otindex = label_id;
 		value = GET_FI_SIZE();
@@ -2615,18 +2686,23 @@ int CToken::PutDSStr(char *str, bool converts_to_utf8)
 	//		Register strings to data segment (caching)
 
 	char *p;
+	p = str;
 
 	// output as UTF8 format
 	if ( converts_to_utf8 ) {
-		p = ExecSCNV(str, SCNV_OPT_SJISUTF8);
+		//ソースコードがUTF-8の場合は変換は必要ない
+		if (pp_utf8 == 0) {
+			p = ExecSCNV(str, SCNV_OPT_SJISUTF8);
+		}
 	} else {
-		p = str;
 		if (pp_utf8) {
 			if ((hed_cmpmode & CMPMODE_UTF8OUT)==0) {
 				p = ExecSCNV(str, SCNV_OPT_UTF8SJIS);
 			}
 		}
 	}
+
+	if (p == NULL) throw CGERROR_FATAL;
 
 	int i = ds_buf->GetSize();
 
@@ -2916,6 +2992,9 @@ int CToken::PutStructParam( short mptype, int extype )
 	case MPTYPE_DNUM:
 		size = sizeof(double);
 		break;
+	case MPTYPE_INT64:
+		size = sizeof(int64_t);
+		break;
 	case MPTYPE_FLOAT:
 		size = sizeof(float);
 		break;
@@ -3008,7 +3087,7 @@ int CToken::PutStructEnd( int i, char *name, int libindex, int otindex, int func
 int CToken::PutStructEnd( char *name, int libindex, int otindex, int funcflag )
 {
 	int i = GET_FI_SIZE();
-	fi_buf->PreparePtr( sizeof(HED_STRUCTDAT) );
+	if (fi_buf->PreparePtr( sizeof(HED_STRUCTDAT) ) == NULL) throw CGERROR_FATAL;
 	return PutStructEnd( i, name, libindex, otindex, funcflag );
 }
 
@@ -3054,7 +3133,7 @@ void CToken::PutHPI( short flag, short option, char *libname, char *funcname )
 }
 
 
-int CToken::GenerateCode( char *fname, char *oname, int mode )
+int CToken::GenerateCode( const char *fname, const char *oname, int mode )
 {
 	CMemBuf srcbuf;
 	if ( srcbuf.PutFile( fname ) < 0 ) {
@@ -3065,7 +3144,7 @@ int CToken::GenerateCode( char *fname, char *oname, int mode )
 }
 
 
-int CToken::GenerateCode( CMemBuf *srcbuf, char *oname, int mode )
+int CToken::GenerateCode( CMemBuf *srcbuf, const char *oname, int mode )
 {
 	//		ファイルをHSP3Codeに展開する
 	//		mode			COMP_MODE_DEBUG Debug code (0=off 1=on)
@@ -3093,7 +3172,6 @@ int CToken::GenerateCode( CMemBuf *srcbuf, char *oname, int mode )
 	cg_utf8out = mode & COMP_MODE_UTF8;
 	cg_strmap = mode & COMP_MODE_STRMAP;
 	cg_skiperror = mode & COMP_MODE_SKIPERROR;
-	if ( pp_utf8 ) cg_utf8out = 0;						// ソースコードがUTF-8の場合は変換は必要ない
 
 	if (cg_utf8out) {
 		Mes("#use UTF-8 strings.");
@@ -3115,17 +3193,42 @@ int CToken::GenerateCode( CMemBuf *srcbuf, char *oname, int mode )
 
 	if ( res ) {
 		//		エラー終了
-		char tmp[512];
+		char tmp[8192];
 		CStrNote note;
 		CMemBuf srctmp;
+#ifdef HSPCMP_DLL
+		hspcmp_message_path message_cg_orgfile(cg_orgfile.c_str());
+#endif
 #ifdef JPNMSG
-		Mesf( "%s(%d) : error %d : %s (%d行目)", cg_orgfile, cg_orgline, res, cg_geterror((CGERROR)res), cg_orgline );
+		Mesf( "%s(%d) : error %d : %s (%d行目)",
+#ifdef HSPCMP_DLL
+			message_cg_orgfile.c_str(),
 #else
-		Mesf("%s(%d) : error %d : %s (line %d)", cg_orgfile, cg_orgline, res, cg_geterror((CGERROR)res), cg_orgline);
+			cg_orgfile.c_str(),
+#endif
+			cg_orgline, res, cg_geterror((CGERROR)res), cg_orgline );
+#else
+		Mesf("%s(%d) : error %d : %s (line %d)",
+#ifdef HSPCMP_DLL
+			message_cg_orgfile.c_str(),
+#else
+			cg_orgfile.c_str(),
+#endif
+			cg_orgline, res, cg_geterror((CGERROR)res), cg_orgline);
 #endif
 		if ( cg_errline > 0 ) {
 			note.Select( bakbuf.GetBuffer() );
 			note.GetLine( tmp, cg_errline-1, 510 );
+#ifdef HSPWIN
+			if (pp_utf8) {
+				//	UTF-8 -> Shift-JIS
+				char stmp[8192];
+				strcpy(stmp, tmp);
+				if (ConvUtf82SJis(stmp, tmp, (int)sizeof(tmp)) < 0) {
+					strcpy(tmp, stmp);
+				}
+			}
+#endif
 			Mesf( "--> %s",tmp );
 		}
 	} else {
@@ -3202,17 +3305,15 @@ int CToken::GenerateCode( CMemBuf *srcbuf, char *oname, int mode )
 			}
 		}
 		//		型固定情報の作成
-		if (cg_debug) {
-			for (i = 0; i < lb->GetCount(); i++) {
-				if (lb->GetType(i) == TYPE_VAR) {
-					int fixedvalue = lb->GetForceType(i);
-					if (fixedvalue != LAB_TYPEFIX_NONE) {
-						int bodysize = sizeof(int) * 2;
-						//Mes(lb->GetName(i));
-						exoptbuf.Put((int)(HSPHED_EXOPTION_TAG_VARFIX)+(bodysize << 16));
-						exoptbuf.Put(lb->GetOpt(i));
-						exoptbuf.Put(fixedvalue);
-					}
+		for (i = 0; i < lb->GetCount(); i++) {
+			if (lb->GetType(i) == TYPE_VAR) {
+				int fixedvalue = lb->GetForceType(i);
+				if (fixedvalue != LAB_TYPEFIX_NONE) {
+					int bodysize = sizeof(int) * 2;
+					//Mes(lb->GetName(i));
+					exoptbuf.Put((int)(HSPHED_EXOPTION_TAG_VARFIX)+(bodysize << 16));
+					exoptbuf.Put(lb->GetOpt(i));
+					exoptbuf.Put(fixedvalue);
 				}
 			}
 		}
@@ -3342,16 +3443,29 @@ void CToken::CG_MesLabelDefinition(int label_id)
 
 	LABOBJ* const labobj = lb->GetLabel(label_id);
 	if ( labobj->def_file ) {
+#ifdef HSPCMP_DLL
+		hspcmp_message_path message_def_file(labobj->def_file);
+#endif
 #ifdef JPNMSG
-		Mesf("#識別子「%s」の定義位置: line %d in [%s]", lb->GetName(label_id), labobj->def_line, labobj->def_file);
+		Mesf("#識別子「%s」の定義位置: line %d in [%s]", lb->GetName(label_id), labobj->def_line,
+#ifdef HSPCMP_DLL
+			message_def_file.c_str());
 #else
-		Mesf("#Identifier '%s' has already defined in line %d in [%s]", lb->GetName(label_id), labobj->def_line, labobj->def_file);
+			labobj->def_file);
+#endif
+#else
+		Mesf("#Identifier '%s' has already defined in line %d in [%s]", lb->GetName(label_id), labobj->def_line,
+#ifdef HSPCMP_DLL
+			message_def_file.c_str());
+#else
+			labobj->def_file);
+#endif
 #endif
 	}
 }
 
 
-int	CToken::SaveStringMap(char* fname)
+int	CToken::SaveStringMap(const char* fname)
 {
 	//	Output String Map
 	//
@@ -3385,7 +3499,7 @@ int	CToken::SaveStringMap(char* fname)
 }
 
 
-void CToken::GenerateLabelTag(char* name, int flag, int type, char* fname, int line)
+void CToken::GenerateLabelTag(char* name, int flag, int type, const char* fname, int line)
 {
 	//	クロスリファレンス用のメッセージを出力する
 	if (labbuf == NULL) return;
@@ -3428,14 +3542,14 @@ void CToken::GenerateLabelListAndTag(int labelid, int flag)
 	lab = lb->GetLabel(labelid);
 	if (lab == NULL) return;
 
-	GenerateLabelTag(lab->name, flag, lab->type, (char*)lab->def_file, lab->def_line);
+	GenerateLabelTag(lab->name, flag, lab->type, lab->def_file, lab->def_line);
 }
 
 
 void CToken::GenerateLabelListAndTag(char *name, int flag)
 {
 	if (labbuf == NULL) return;
-	GenerateLabelTag(name, flag , 0, cg_orgfilefull, cg_orgline);
+	GenerateLabelTag(name, flag , 0, cg_orgfilefull.c_str(), cg_orgline);
 }
 
 
@@ -3453,6 +3567,5 @@ void CToken::GenerateLabelListAndTagRef(int labelid, int flag )
 	}
 	if ((cg_labout_mode & LABLIST_MODE_REFERENCE) == 0) return;
 
-	GenerateLabelTag(lab->name, flag| LABBUF_FLAG_REFER, lab->type, cg_orgfilefull, cg_orgline );
+	GenerateLabelTag(lab->name, flag| LABBUF_FLAG_REFER, lab->type, cg_orgfilefull.c_str(), cg_orgline );
 }
-

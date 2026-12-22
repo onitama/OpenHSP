@@ -21,6 +21,7 @@
 #include "hsp3config.h"
 #include "supio.h"
 #include "filepack.h"
+#include "hsp3pathio.h"
 #include "hsp3crypt.h"
 
 #define _MALLOC malloc
@@ -52,12 +53,12 @@ void FilePack::StrCase(char* str)
 	}
 }
 
-void FilePack::StrSplit(char *target, char *fpath, char *filename)
+void FilePack::StrSplit(const char *target, char *fpath, char *filename)
 {
 	//		targetをパスとファイル名に分離(utf8/sjis対応版)
 	//
-	unsigned char *p;
-	unsigned char *div;
+	const unsigned char *p;
+	const unsigned char *div;
 	unsigned char a1;
 	unsigned char *dst;
 	int i;
@@ -65,7 +66,7 @@ void FilePack::StrSplit(char *target, char *fpath, char *filename)
 
 	fpath[0] = 0;
 	filename[0] = 0;
-	p = (unsigned char*)target;
+	p = (const unsigned char*)target;
 	div = p;
 	while (1) {
 		a1 = *p; if (a1 == 0) break;
@@ -79,7 +80,7 @@ void FilePack::StrSplit(char *target, char *fpath, char *filename)
 	}
 
 	i = 0;
-	p = (unsigned char*)target;
+	p = (const unsigned char*)target;
 	if (div != p) {
 		dst = (unsigned char*)fpath;
 		while (1) {
@@ -145,12 +146,12 @@ void FilePack::pack_memenable(bool sw)
 }
 
 
-FILE* FilePack::pack_fopen(char* name, int offset)
+FILE* FilePack::pack_fopen(char* name, HFPSIZE offset)
 {
 	HFPHED* hed;
 	HFPOBJ* obj;
 	FILE* ff;
-	int ofs;
+	HFPSIZE ofs;
 	int encode;
 	filebase = HFP_FILEBASE_NORMAL;
 	encode = 0;
@@ -174,7 +175,7 @@ FILE* FilePack::pack_fopen(char* name, int offset)
 	obj = SearchFileObject(name);
 	if (obj == NULL) {
 		filebase = HFP_FILEBASE_NORMAL;
-		return hsp3_fopen(name,offset);
+		return hsp3_fopen(name,(HSPPTRINT)offset);
 	}
 
 	if (offset < 0) return NULL;
@@ -190,7 +191,7 @@ FILE* FilePack::pack_fopen(char* name, int offset)
 		filebase = HFP_FILEBASE_PACKDPM;
 	}
 	HSP3Crypt* cm = GetCurrentCryptManager();
-	ff = hsp3_fopen(cm->GetBasePath(), ofs);
+	ff = hsp3_fopen(cm->GetBasePath(), (HSPPTRINT)ofs);
 	if (ff == NULL) return NULL;
 
 	fopen_crypt = obj->crypt;
@@ -199,7 +200,7 @@ FILE* FilePack::pack_fopen(char* name, int offset)
 		strcpy(pathname, GetFolderName(obj));
 		strcat(pathname, GetFileName(obj));
 
-		int enc_crypt = cm->GetCRC32(pathname, strlen(pathname));			// ファイルパスを暗号キーにする
+		int enc_crypt = cm->GetCRC32(pathname, (int)strlen(pathname));			// ファイルパスを暗号キーにする
 		enc_crypt = cm->GetSalt(enc_crypt);
 		if (enc_crypt == 0) enc_crypt = 1;
 		int size = (int)obj->size;
@@ -207,13 +208,13 @@ FILE* FilePack::pack_fopen(char* name, int offset)
 			return NULL;
 		}
 		cm->DataSet(NULL, size, obj->crypt);
-		cm->SetOffset(offset);
+		cm->SetOffset((size_t)offset);
 	}
 	return ff;
 }
 
 
-int FilePack::GetCurrentDPMOffset(void)
+HFPSIZE FilePack::GetCurrentDPMOffset(void)
 {
 	if (curnum == exedpm_slot) {
 		return exedpm_offset;
@@ -236,20 +237,20 @@ void FilePack::pack_fclose(FILE* ptr)
 int FilePack::pack_fgetc(FILE* ptr)
 {
 	int i = 0;
-	int res = pack_fread(ptr,&i,1);
+	HFPSIZE res = pack_fread(ptr,&i,1);
 	if (res <= 0) return -1;
 	return i;
 }
 
 
-int FilePack::pack_flength(char* name)
+HFPSIZE FilePack::pack_flength(char* name)
 {
 
 	HFPOBJ* obj;
 	obj = SearchFileObject(name);
 	if (obj) return (int)obj->size;
 
-	int size = hsp3_flength(name);
+	HFPSIZE size = hsp3_flength(name);
 	if (size>=0) return size;
 
 	FILE* ff = pack_fopen(name);
@@ -257,34 +258,37 @@ int FilePack::pack_flength(char* name)
 		if (memfile_active) {					// メモリストリーム時
 			return memfile.size;
 		}
-		pack_fclose(ff);
-	}
+        fseek(ff, 0, SEEK_END);
+        size = (int)ftell(ff);
+        pack_fclose(ff);
+        return size;
+    }
 	return -1;
 }
 
 
-int FilePack::pack_fread(FILE* ptr, void* mem, int size)
+HFPSIZE FilePack::pack_fread(FILE* ptr, void* mem, HFPSIZE size)
 {
-	int len;
+	HFPSIZE len;
 	if (ptr == NULL) return -1;
 
 	if (memfile_active) {
 		len = size;
 		if ((memfile.cur + size) >= memfile.size) len = memfile.size - memfile.cur;
 		if (len > 0) {
-			memcpy(mem, memfile.pt + memfile.cur, len);
+			memcpy(mem, memfile.pt + memfile.cur, (size_t)len);
 			memfile.cur += len;
 		}
 		return len;
 	}
 
-	len = (int)hsp3_fread(ptr, mem, size);
+	len = (int)hsp3_fread(ptr, mem, (HSPPTRINT)size);
 
 	if (filebase == HFP_FILEBASE_NORMAL) {
 		return len;
 	}
 	if (fopen_crypt) {
-		int i;
+		HFPSIZE i;
 		unsigned char* p = (unsigned char*)mem;
 		HSP3Crypt* cm = GetCurrentCryptManager();
 		for (i = 0; i < len; i++) {
@@ -305,7 +309,7 @@ int FilePack::pack_fbase(char* name)
 }
 
 
-void FilePack::pack_memfile(void* mem, int size)
+void FilePack::pack_memfile(void* mem, HFPSIZE size)
 {
 	memfile.pt = (char*)mem;
 	memfile.cur = 0;
@@ -320,12 +324,12 @@ void FilePack::pack_getinfstr(char* inf)
 		*inf = 0;
 		return;
 	}
-	int ofs = 0;
+	HFPSIZE ofs = 0;
 	HSP3Crypt* cm = hsp3crypt[0];
 	if (exedpm_slot == 0) {
 		ofs = exedpm_offset;
 	}
-	sprintf(inf, "%s,%d", cm->GetBasePath(), ofs );
+	sprintf(inf, "%s,%lld", cm->GetBasePath(), ofs );
 }
 
 
@@ -392,7 +396,7 @@ void FilePack::PrepareRead(int slot, int value)
 }
 
 
-int FilePack::LoadPackFile( char *fname, int encode, int dpmoffset, int slot)
+int FilePack::LoadPackFile( const char *fname, int encode, HFPSIZE dpmoffset, int slot)
 {
 	FILE *ff;
 	HFPHED testhed;
@@ -412,22 +416,23 @@ int FilePack::LoadPackFile( char *fname, int encode, int dpmoffset, int slot)
 	*dpmname = 0;
 #ifdef HSPWIN
 	if (dpmoffset == 0) {
-		bool addcurrent = true;
-		char a1 = *fname;
 		//	fnameがフルパスの場合はパスを補完しない
-		if ((a1 == 0x5c) || (a1 == '/')) addcurrent = false;
-		if ((a1 != 0)&&(fname[1]==':')) addcurrent = false;
+		bool addcurrent = !hsp_path_is_absolute(fname);
 		if (addcurrent) {
-			_getcwd(dpmname, HFP_PATH_MAX);
+			std::string current_directory;
+			if (hsp_path_get_current_directory(current_directory) != 0) return -2;
+			if (current_directory.size() + 1 + strlen(fname) > HFP_PATH_MAX) return -2;
+			strcpy(dpmname, current_directory.c_str());
 			strcat(dpmname, "/");
 		}
 	}
 #endif
+	if (strlen(dpmname) + strlen(fname) > HFP_PATH_MAX) return -2;
 	strcat(dpmname, fname);
 	//strcat(dpmname, DPMFILEEXT);
 	dpmname[HFP_PATH_MAX] = 0;
 
-	ff = hsp3_fopen(dpmname, dpmoffset);
+	ff = hsp3_fopen(dpmname, (HSPPTRINT)dpmoffset);
 	if (ff==NULL) return -2;
 
 	hsp3_fread(ff, &testhed, sizeof(HFPHED));
@@ -442,7 +447,7 @@ int FilePack::LoadPackFile( char *fname, int encode, int dpmoffset, int slot)
 	if (hedsize < sizeof(HFPHED)) return -2;
 
 	p = (HFPHED *)_MALLOC( hedsize );
-	ff=hsp3_fopen(dpmname, dpmoffset);
+	ff=hsp3_fopen(dpmname, (HSPPTRINT)dpmoffset);
 	if (ff == NULL) {
 		_FREE(p);
 		return -2;
@@ -516,7 +521,7 @@ HSP3Crypt *FilePack::GetCurrentCryptManager(void)
 }
 
 
-int FilePack::GetFileNum( HFPHED *hed )
+int FilePack::GetFileNum( const HFPHED *hed )
 {
 	return hed->max_file;
 }
@@ -563,7 +568,7 @@ char* FilePack::GetFolderName(HFPOBJ* obj)
 }
 
 
-int FilePack::GetFileSize(char* name)
+HFPSIZE FilePack::GetFileSize(const char* name)
 {
 	HFPOBJ* obj;
 	obj = SearchFileObject(name);
@@ -574,16 +579,16 @@ int FilePack::GetFileSize(char* name)
 }
 
 
-HFPOBJ *FilePack::SearchFileObject( HFPHED *hed, char *name )
+HFPOBJ *FilePack::SearchFileObject( HFPHED *hed, const char *name )
 {
 	//	ファイル情報を検索する
 	//
 	int i;
 	HFPOBJ *obj;
 	char fname[HFP_PATH_MAX + 1];
-	char fname_utf8[HFP_PATH_MAX + 1];
 	char foldername[HFP_PATH_MAX + 1];
-	char foldername_utf8[HFP_PATH_MAX + 1];
+	std::string fname_utf8;
+	std::string foldername_utf8;
 
 	if (hed == NULL) return NULL;
 
@@ -591,21 +596,20 @@ HFPOBJ *FilePack::SearchFileObject( HFPHED *hed, char *name )
 	StrCase(fname);
 	StrCase(foldername);
 
-	// UTF8に変換する
-	hsp3_to_utf8(fname_utf8, fname, HFP_PATH_MAX);
-	hsp3_to_utf8(foldername_utf8, foldername, HFP_PATH_MAX);
+	if (hsp_path_to_utf8(fname_utf8, hsp_path::path_view(fname)) != 0 ||
+		hsp_path_to_utf8(foldername_utf8, hsp_path::path_view(foldername)) != 0) return NULL;
 
 	obj = (HFPOBJ *)(hed+1);
 	for(i=0;i<hed->max_file;i++) {
 		bool fchk = true;
 		if (obj->folder != 0) {
-			if (strcmp(foldername_utf8, GetFolderName(obj)) != 0) fchk = false;
+			if (strcmp(foldername_utf8.c_str(), GetFolderName(obj)) != 0) fchk = false;
 		}
 		else {
 			if (*foldername != 0) fchk = false;
 		}
 		if (fchk) {
-			if (strcmp(fname_utf8, GetFileName(obj)) == 0) return obj;
+			if (strcmp(fname_utf8.c_str(), GetFileName(obj)) == 0) return obj;
 		}
 		obj++;
 	}
@@ -613,7 +617,7 @@ HFPOBJ *FilePack::SearchFileObject( HFPHED *hed, char *name )
 }
 
 
-HFPOBJ* FilePack::SearchFileObject(char* name)
+HFPOBJ* FilePack::SearchFileObject(const char* name)
 {
 	int i;
 	HFPOBJ* obj;
@@ -633,13 +637,13 @@ HFPOBJ* FilePack::SearchFileObject(char* name)
 }
 
 
-int FilePack::pack_fread(char* name, void* mem, int size, int seekofs)
+HFPSIZE FilePack::pack_fread(char* name, void* mem, HFPSIZE size, HFPSIZE seekofs)
 {
 	FILE *pt = pack_fopen(name, seekofs);
 	if (pt == NULL) {
-		return hsp3_rawload(name, mem, size, seekofs);
+		return hsp3_rawload(name, mem, (size_t)size, (HSPPTRINT)seekofs);
 	}
-	int len = pack_fread(pt, mem, size);
+	HFPSIZE len = pack_fread(pt, mem, size);
 	pack_fclose(pt);
 	return len;
 }
@@ -670,7 +674,7 @@ bool DpmFile::open(FilePack* pack, char* fname)
 	HFPHED* hed;
 	HFPOBJ* obj;
 	FILE* ff;
-	int ofs, ofs2;
+	HFPSIZE ofs, ofs2;
 
 	filepack = pack;
 	if (filepack == NULL) return false;
@@ -695,7 +699,7 @@ bool DpmFile::open(FilePack* pack, char* fname)
 	hed = filepack->GetCurrentHeader();
 	ofs = hed->filetable + (int)obj->offset;
 	ofs2 = filepack->GetCurrentDPMOffset();
-	baseoffset = ofs + ofs2;
+	baseoffset = (size_t)(ofs + ofs2);
 	if (ofs2>0) {
 		filebase = HFP_FILEBASE_PACKEXE;
 	}
@@ -716,7 +720,7 @@ bool DpmFile::open(FilePack* pack, char* fname)
 		strcpy(pathname, filepack->GetFolderName(obj));
 		strcat(pathname, filepack->GetFileName(obj));
 
-		int enc_crypt = crypt->GetCRC32(pathname, strlen(pathname));			// ファイルパスを暗号キーにする
+		int enc_crypt = crypt->GetCRC32(pathname, (int)strlen(pathname));			// ファイルパスを暗号キーにする
 		enc_crypt = crypt->GetSalt(enc_crypt);
 		if (enc_crypt == 0) enc_crypt = 1;
 		if (enc_crypt != obj->crypt) {
@@ -806,7 +810,7 @@ char* DpmFile::readLine(char* str, int num)
 		if (size>0) {
 			if ( cur>=size ) break;
 		}
-		int res = hsp3_fread(_file, &a1, 1);
+		size_t res = hsp3_fread(_file, &a1, 1);
 		if ( res <= 0 ) {
 			endflag = true;
 			break;
@@ -838,14 +842,14 @@ bool DpmFile::rewind(void)
 }
 
 
-bool DpmFile::seek(int offset, int origin)
+bool DpmFile::seek(size_t offset, int origin)
 {
 	if ((filepack == NULL) || (_file == NULL)) return false;
 	//if (filebase == HFP_FILEBASE_NORMAL) {
 		//Alertf("SEEK:%d", offset);
 		//return hsp3_fseek(_file, offset, origin) == 0;
 	//}
-	int newpos;
+	size_t newpos;
 	switch (origin) {
 	case SEEK_CUR:
 		newpos = cur;
@@ -890,7 +894,7 @@ bool DpmFile::eof(void)
 }
 
 
-int DpmFile::position(void)
+size_t DpmFile::position(void)
 {
 	if ((filepack == NULL) || (_file == NULL)) return -1;
 	//if (filebase == HFP_FILEBASE_NORMAL) {

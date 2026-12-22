@@ -15,14 +15,21 @@
 #include "../strbuf.h"
 #include "../strnote.h"
 #include "../supio.h"
+#include "../hsp3pathio.h"
 
 #ifndef HSP_COMPACT
 #include "fcpoly.h"
-#define USE_STBIMAGE
+//#define USE_STBIMAGE
+#define USE_WICIMAGE
 #endif
 
 #ifdef USE_STBIMAGE
 #include "stb_image.h"
+#endif
+
+#ifdef USE_WICIMAGE
+#include <wincodec.h>
+#pragma comment(lib, "windowscodecs.lib")
 #endif
 
 #include <ocidl.h>
@@ -119,14 +126,14 @@ void WM_Paint( HWND hwnd, Bmscr *bm )
 LRESULT CALLBACK WndProc( HWND hwnd, UINT uMessage, WPARAM wParam, LPARAM lParam )
 {
 	int id;
-	int retval;
+	HSPPTRINT retval;
 	Bmscr *bm;
 
 	if ( code_isuserirq() ) {
 #ifdef HSPERR_HANDLE
 		try {
 #endif
-		if ( code_checkirq( (int)GetWindowLongPtr( hwnd, GWLP_USERDATA ), (int)uMessage, (int)wParam, (int)lParam ) ) {
+		if ( code_checkirq( (int)GetWindowLongPtr( hwnd, GWLP_USERDATA ), uMessage, (HSPPTRINT)wParam, (HSPPTRINT)lParam ) ) {
 			if ( code_irqresult( &retval ) ) return retval;
 		}
 #ifdef HSPERR_HANDLE
@@ -213,7 +220,7 @@ LRESULT CALLBACK WndProc( HWND hwnd, UINT uMessage, WPARAM wParam, LPARAM lParam
 #ifdef HSPERR_HANDLE
 			try {
 #endif
-				code_sendirq( HSPIRQ_ONCLICK, (int)uMessage - (int)WM_LBUTTONDOWN, (int)wParam, (int)lParam );
+				code_sendirq( HSPIRQ_ONCLICK, (HSPPTRINT)uMessage - (HSPPTRINT)WM_LBUTTONDOWN, (HSPPTRINT)wParam, (HSPPTRINT)lParam );
 #ifdef HSPERR_HANDLE
 			}
 			catch (HSPERROR code) {						// HSPエラー例外処理
@@ -468,7 +475,7 @@ void HspWnd::Reset( HANDLE instance, char *wndcls )
 }
 
 
-void HspWnd::SetEventNoticePtr( int *ptr )
+void HspWnd::SetEventNoticePtr( HSPPTRINT *ptr )
 {
 	resptr = ptr;
 	SetObjectEventNoticePtr( resptr );
@@ -645,7 +652,106 @@ void HspWnd::MakeBmscr( int id, int type, int xx, int yy, int wx, int wy, int sx
 	}
 }
 
+#ifdef USE_WICIMAGE
+#define SAFE_RELEASE(p) do { if (p) { (p)->Release(); (p) = 0; } } while (0)
+int HspWnd::Picload(int id, char* fname, int mode)
+{
+	//		picload
+	//		( mode:0=resize/1=overwrite )
+	//
+	Bmscr* bm;
+	void* pBuf;
+	HGLOBAL h;
+	HSPPTRINT i,size;
+	int res;
+	int x, y;
+	HRESULT hr;
 
+	res = 0;
+	bm = GetBmscr(id);
+	if (bm == NULL) return 1;
+	if (bm->flag == BMSCR_FLAG_NOUSE) return 1;
+
+	//　ファイルサイズを取得
+	size = dpm_exist(fname);
+	if (size <= 0) return 1;
+
+	// グローバル領域を確保
+	h = GlobalAlloc(GMEM_MOVEABLE, size);
+	if (h == NULL) return 2;
+	pBuf = GlobalLock(h);
+	if (pBuf == NULL) return 2;
+	i = dpm_read(fname, pBuf, size, 0);
+	if (i <= 0) return 1;
+
+	IWICImagingFactory* f = 0;
+	IWICStream* stream = 0;
+	IWICBitmapDecoder* dec = 0;
+	IWICBitmapFrameDecode* frame = 0;
+	IWICFormatConverter* cv = 0;
+	unsigned int psx, psy;
+	res = 3;
+	if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, 0, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f)))) goto wic_over;
+	if (FAILED(f->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory((WICInProcPointer)pBuf, (DWORD)size))) goto wic_over;
+	if (FAILED(f->CreateDecoderFromStream(stream, 0, WICDecodeMetadataCacheOnLoad, &dec)) || FAILED(dec->GetFrame(0, &frame)) || FAILED(f->CreateFormatConverter(&cv))) goto wic_over;
+
+	if (FAILED(frame->GetSize(&psx, &psy)) || FAILED(cv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, 0, 0, WICBitmapPaletteTypeCustom))) goto wic_over;
+	{
+		// 画像サイズで初期化する
+		if ((mode == 0) || (mode == 2)) {
+			int palsw, type;
+			type = bm->type; palsw = bm->palmode;
+			MakeBmscr(id, type, -1, -1, psx, psy, psx, psy, palsw);
+			bm = GetBmscr(id);
+			if (mode == 2) bm->Cls(4);	// 黒色でクリアしておく
+			bm->resname = "";
+		}
+		unsigned int pitch = psx * 4, bytes = pitch * psy;
+
+		// 負の高さで、画像データと同じ上から下への行順にする。
+		BITMAPINFO info = {};
+		info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		info.bmiHeader.biWidth = static_cast<LONG>(psx);
+		info.bmiHeader.biHeight = -static_cast<LONG>(psy);
+		info.bmiHeader.biPlanes = 1;
+		info.bmiHeader.biBitCount = 32;
+		info.bmiHeader.biCompression = BI_RGB;
+
+		void* pixels = NULL;
+		HBITMAP bitmap = CreateDIBSection( bm->hdc, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+		if (!bitmap) return 4;
+		hr = cv->CopyPixels( NULL, pitch, bytes, static_cast<BYTE*>(pixels));
+		if (SUCCEEDED(hr)) {
+			HDC source = CreateCompatibleDC(bm->hdc);
+			if (source) {
+				HGDIOBJ oldBitmap = SelectObject(source, bitmap);
+				if (oldBitmap) {
+					BLENDFUNCTION blend = {};
+					blend.BlendOp = AC_SRC_OVER;
+					blend.SourceConstantAlpha = 255;
+					blend.AlphaFormat = AC_SRC_ALPHA;
+
+					// setup initial position
+					x = bm->cx; y = bm->cy;
+					AlphaBlend(bm->hdc, x, y, psx, psy, source, 0, 0, psx, psy, blend);
+					//BitBlt(bm->hdc, x, y, psx, psy, source, 0, 0, SRCCOPY);
+					SelectObject(source, oldBitmap);
+					bm->Send(x, y, psx, psy);
+					bm->resname = fname;
+					res = 0;
+				}
+				DeleteDC(source);
+			}
+		}
+		DeleteObject(bitmap);
+	}
+wic_over:
+	SAFE_RELEASE(cv); SAFE_RELEASE(frame); SAFE_RELEASE(dec); SAFE_RELEASE(stream); SAFE_RELEASE(f);
+	GlobalUnlock(h);
+	GlobalFree(h);
+	return res;
+}
+#else
 int HspWnd::Picload( int id, char *fname, int mode )
 {
 	//		picload
@@ -655,15 +761,15 @@ int HspWnd::Picload( int id, char *fname, int mode )
 	void *pBuf;
     HGLOBAL h;
 	RECT rc;
-	int i,size,x,y,psx,psy;
+	int64_t size, i;
+	int x,y,psx,psy;
     HRESULT hr;
 	long hmWidth, hmHeight;
 	LPPICTURE gpPicture;							// IPicture
     LPSTREAM pstm = NULL;							// IStreamを取得する
 	//char fext[8];
 	int stbmode;
-	HSPAPICHAR *hactmp1 = 0;
-	HSPAPICHAR wfext[8];
+	std::string wfext;
 
 	bm = GetBmscr( id );
 	if ( bm == NULL ) return 1;
@@ -683,17 +789,17 @@ int HspWnd::Picload( int id, char *fname, int mode )
 
 #ifdef USE_STBIMAGE
 	stbmode = 0;
-	getpathW(chartoapichar(fname,&hactmp1),wfext,16+2);				// 拡張子を小文字で取り出す
+	// 拡張子を小文字で取り出す
+	if (!getpath(std::string(fname != NULL ? fname : ""), wfext, 16+2)) wfext.clear();
 
-	if (!_tcscmp(wfext,TEXT(".png"))) stbmode++;	// ".png"の時
-	if (!_tcscmp(wfext,TEXT(".psd"))) stbmode++;	// ".psd"の時
-	if (!_tcscmp(wfext,TEXT(".tga"))) stbmode++;	// ".tga"の時
-	freehac(&hactmp1);
+	if (wfext == ".png") stbmode++;	// ".png"の時
+	if (wfext == ".psd") stbmode++;	// ".psd"の時
+	if (wfext == ".tga") stbmode++;	// ".tga"の時
 
 	if ( stbmode ) {						// stb_imageを使用して読み込む
 		int components;
 		unsigned char *sp_image;
-		sp_image = stbi_load_from_memory( (unsigned char *)pBuf, size, &psx, &psy, &components, 4 );
+		sp_image = stbi_load_from_memory( (unsigned char *)pBuf, (int)size, &psx, &psy, &components, 4 );
 		if ( sp_image == NULL ) return 3;
 
 		if (bm->palmode) return 3;
@@ -722,7 +828,7 @@ int HspWnd::Picload( int id, char *fname, int mode )
 
 	hr = CreateStreamOnHGlobal( h, TRUE, &pstm );	// グローバル領域からIStreamを作成
     if( !SUCCEEDED(hr) ) return 3;
-    hr = OleLoadPicture( pstm, size, FALSE, IID_IPicture, (LPVOID *)&gpPicture );    // IPictureのオブジェクトのアドレスを取得
+    hr = OleLoadPicture( pstm, (LONG)size, FALSE, IID_IPicture, (LPVOID *)&gpPicture );    // IPictureのオブジェクトのアドレスを取得
     pstm->Release();							    // IStreamオブジェクトを開放
 	if( SUCCEEDED( hr ) == FALSE || gpPicture == NULL ) {
 		return 3;
@@ -755,7 +861,7 @@ int HspWnd::Picload( int id, char *fname, int mode )
 	GlobalFree(h);
 	return 0;
 }
-
+#endif
 
 Bmscr *HspWnd::GetBmscrSafe( int id )
 {
@@ -791,36 +897,21 @@ int HspWnd::GetPreloadBufferId(char* fname)
 	//
 	int i;
 	Bmscr* bm;
-	char basename[HSP_MAX_PATH];
-
-	HSPAPICHAR* hactmp1 = 0;
-	HSPAPICHAR basenameW[HSP_MAX_PATH];
-	HSPCHAR* hctmp1 = 0;
-	getpathW(chartoapichar(fname, &hactmp1), basenameW, 8+16);
-	freehac(&hactmp1);
-
-	apichartohspchar(basenameW, &hctmp1);
-	strncpy(basename, hctmp1, HSP_MAX_PATH - 1);
-	freehc(&hctmp1);
+	std::string basename;
+	if (fname == NULL || !getpath(std::string(fname), basename, 8+16)) return -1;
 
 	for (i = 1; i < bmscr_max; i++) {
 		bm = GetBmscr(i);
 		if (bm != NULL) {
 			if (bm->flag == BMSCR_FLAG_INUSE) {
-				char bname[_MAX_PATH];
+				std::string bname;
 				char* p = (char *)bm->resname.c_str();
 				if (*p != 0) {
-					HSPAPICHAR* hactmp2 = 0;
-					HSPAPICHAR bnameW[HSP_MAX_PATH];
-					HSPCHAR* hctmp2 = 0;
-					getpathW(chartoapichar(p, &hactmp2), bnameW, 8 + 16);
-					freehac(&hactmp2);
+					if (!getpath(std::string(p), bname, 8 + 16)) {
+						continue;
+					}
 
-					apichartohspchar(bnameW, &hctmp2);
-					strncpy(bname, hctmp2, HSP_MAX_PATH - 1);
-					freehc(&hctmp2);
-
-					if (strcmp(bname, basename) == 0) {
+					if (bname == basename) {
 						return bm->wid;
 					}
 				}
@@ -1489,7 +1580,7 @@ void Bmscr::PrintLine( char *mes )
 		//TextOut( hdc, cx, cy , mes, a );
 		chartoapichar(mes,&hactmp1);
 
-		res = TabbedTextOut( hdc, cx, cy, hactmp1 , _tcslen(hactmp1), 0, NULL, 0 );
+		res = TabbedTextOut( hdc, cx, cy, hactmp1 , (int)_tcslen(hactmp1), 0, NULL, 0 );
 		freehac(&hactmp1);
 		size->cx = res & 0xffff;
 		size->cy = res>>16;
@@ -2195,4 +2286,3 @@ void Bmscr::Viewcalc_calc(HSPREAL& axisx, HSPREAL& axisy)
 	//
 	if (vp_flag == 0) return;
 }
-

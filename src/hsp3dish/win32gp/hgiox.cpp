@@ -92,7 +92,11 @@ int hgio_dialog_ex(HSPCTX* ctx, Bmscr* bmscr, int mode, char* str1, char* str2);
 #else
 #pragma comment(lib, "OpenGL32.lib")
 #pragma comment(lib, "GLU32.lib")
+#ifdef NDEBUG
 #pragma comment(lib, "gameplay.lib")
+#else
+#pragma comment(lib, "gameplay_debug.lib")
+#endif
 #endif
 
 //#pragma comment(lib, "glew32.lib")
@@ -158,7 +162,7 @@ void InitMemFile( void )
 
 int OpenMemFilePtr( char *fname )
 {
-	int fsize;
+	ptrdiff_t fsize;
 	fsize = dpm_exist( fname );		// ファイルのサイズを取得
 	if ( fsize <= 0 ) return -1;
 	mfptr_depth++;
@@ -528,6 +532,67 @@ int hgio_render_start( void )
 	return 0;
 }
 
+// Saves BGRA8 pixels to a top-down BMP. Arguments: path, pixels and image size.
+bool hgio_bmpsave(char* fname)
+{
+	gameplay::Image* image = game->getFrameBufferImage();
+	if (image == NULL) return false;
+
+#ifdef HSPWIN
+	int width = nDestWidth;
+	int height = nDestHeight;
+	HSPAPICHAR* hactmp1 = 0;
+	const DWORD pixelBytes = static_cast<DWORD>(width * height * 4);
+
+
+	BITMAPFILEHEADER fileHeader = {};
+	BITMAPINFOHEADER infoHeader = {};
+
+	fileHeader.bfType = 0x4d42; // "BM"
+	fileHeader.bfOffBits = sizeof(fileHeader) + sizeof(infoHeader);
+	fileHeader.bfSize = fileHeader.bfOffBits + pixelBytes;
+	infoHeader.biSize = sizeof(infoHeader);
+	infoHeader.biWidth = width;
+	infoHeader.biHeight = -height; // Top-down: the DX11 row order is retained.
+	infoHeader.biPlanes = 1;
+	infoHeader.biBitCount = 32;
+	infoHeader.biCompression = BI_RGB;
+	infoHeader.biSizeImage = pixelBytes;
+
+	wchar_t* path = chartoapichar(fname, &hactmp1);
+
+	HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL, NULL);
+	freehac(&hactmp1);
+	if (file == INVALID_HANDLE_VALUE) return false;
+
+	DWORD written = 0;
+	const bool ok = WriteFile(file, &fileHeader, sizeof(fileHeader), &written, NULL) &&
+		written == sizeof(fileHeader) &&
+		WriteFile(file, &infoHeader, sizeof(infoHeader), &written, NULL) &&
+		written == sizeof(infoHeader) &&
+		WriteFile(file, image->getData(), pixelBytes, &written, NULL) && written == pixelBytes;
+	CloseHandle(file);
+#endif
+	SAFE_RELEASE(image);
+
+	return true;
+}
+
+
+void hgio_spbatch_start(void)
+{
+	//		画像コピーのbatch開始
+	//
+}
+
+
+void hgio_spbatch_end(void)
+{
+	//		画像コピーのbatch終了
+	//
+}
+
 
 int hgio_gsel(BMSCR *bm)
 {
@@ -557,7 +622,7 @@ int hgio_buffer(BMSCR *bm)
 	//
 	int option = 0;
 	if (bm->type == HSPWND_TYPE_OFFSCREEN) {
-		bm->master_buffer = game->makeFremeBuffer(bm->resname, bm->sx, bm->sy);
+		bm->master_buffer = game->makeFremeBuffer((char *)bm->resname.c_str(), bm->sx, bm->sy);
 		if (bm->master_buffer  == NULL) {
 			return -1;
 		}
@@ -864,7 +929,7 @@ int hgio_redraw( BMSCR *bm, int flag )
 		}
 	}
 	SetCursor(hc);
-	SetClassLong(hwnd, -12, (LONG)hc);
+	SetClassLongPtr(hwnd, -12, (LONG_PTR)hc);
 #endif
 
 	return 0;
@@ -912,7 +977,9 @@ int hgio_dialog( int mode, char *str1, char *str2 )
 	i = 0;
 	if (mode&1) i|=MB_ICONEXCLAMATION; else i|=MB_ICONINFORMATION;
 	if (mode&2) i|=MB_YESNO; else i|=MB_OK;
-	res = MessageBox( master_wnd, str1, str2, i );
+	HspToApiStr str1w{ str1 };
+	HspToApiStr str2w{ str2 };
+	res = MessageBox( master_wnd, str1w, str2w, i);
 	return res;
 #endif
 #ifdef HSPNDK
@@ -944,7 +1011,8 @@ int hgio_title( char *str1 )
 	//		title変更
 	//
 #ifdef HSPWIN
-	SetWindowText( master_wnd, str1 );
+    HspToApiStr str1w{ str1 };
+	SetWindowText(master_wnd, str1w);
 #endif
 
 #if defined(HSPEMSCRIPTEN)
@@ -989,7 +1057,7 @@ char* hgio_texmaskbuffer(BMSCR* bm, char* resname)
 	p = game->getPixelMaskBuffer(resname, &xsize, &ysize);
 	CloseMemFilePtr();
 	if (p) {
-		if ((xsize == bm->sx) || (ysize == bm->sy)) {
+		if ((xsize == bm->sx) && (ysize == bm->sy)) {
 			return p;
 		}
 		free(p);
@@ -1921,7 +1989,7 @@ int hgio_file_read( char *fname, void *ptr, int size, int offset )
 
 
 #ifdef HSPNDK
-FILE *hgio_android_fopen( char *fname, int offset )
+FILE *hgio_android_fopen( const char *fname, int offset )
 {
 	AAssetManager* mgr = appengine->app->activity->assetManager;
 	if (mgr == NULL) return NULL;
@@ -1979,7 +2047,7 @@ void hgio_setstorage( char *path )
 }
 
 
-char *hgio_getstorage( char *fname )
+const char *hgio_getstorage( const char *fname )
 {
 	strcpy( my_storage_path, storage_path );
 	strcat( my_storage_path, fname );
@@ -1999,6 +2067,10 @@ void hgio_touch( int xx, int yy, int button )
 	mouse_x = ( xx - _originX ) * _rateX;
 	mouse_y = ( yy - _originY ) * _rateY;
 	mouse_btn = button;
+#if defined(HSPEMSCRIPTEN) || defined(HSPLINUX)
+    // Right/middle are mouse keys, not a touch or a GUI object's left press.
+    button &= SDL_BUTTON_LMASK;
+#endif
     if ( mainbm != NULL ) {
         mainbm->savepos[BMSCR_SAVEPOS_MOSUEX] = mouse_x;
         mainbm->savepos[BMSCR_SAVEPOS_MOSUEY] = mouse_y;
@@ -2034,6 +2106,9 @@ void hgio_mtouchid( int pointid, int xx, int yy, int button, int opt )
     bm = (Bmscr *)mainbm;
 	x = ( xx - _originX ) * _rateX;
 	y = ( yy - _originY ) * _rateY;
+#if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
+	hgio_cnvview(mainbm, &x, &y);
+#endif
     if ( opt == 0 ) {
         mouse_x = x;
         mouse_y = y;
@@ -2103,7 +2178,7 @@ int hgio_getmousebtn( void )
 
 #if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
 
-char *hgio_getstorage( char *fname )
+const char *hgio_getstorage( const char *fname )
 {
 	return fname;
 }
@@ -2425,5 +2500,3 @@ void hgio_autoscale( int mode )
 
     //Alertf( "Scale(%f,%f)",_scaleX,_scaleY );
 }
-
-

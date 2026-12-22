@@ -4,6 +4,7 @@
 //	(GUI関連コマンド・関数処理)
 //	onion software/onitama 2011/3
 //
+#include <cstdint>
 #ifdef HSPDISHGP
 #include "win32gp/gamehsp.h"
 char *hsp3dish_getlog(void);		// for gameplay3d log
@@ -56,7 +57,7 @@ static int cur_window;
 static int ckey,cklast,cktrg;
 static int msact;
 static int dispflg;
-static int sys_inst, sys_hwnd, sys_hdc;
+static HSPPTRINT sys_inst, sys_hwnd, sys_hdc;
 
 extern int resY0, resY1;
 
@@ -92,6 +93,82 @@ static WebTask *webtask;
 static essprite* sprite;
 static int sprite_target_window;
 #endif
+
+#ifdef HSPEMSCRIPTEN
+// Layer callbacks can enqueue HSP continuations. Split redraw into native
+// phases so POSTEFF/MAX callbacks complete before the final hgio_redraw(), and
+// so redraw 0 BG/NORMAL callbacks run after the native redraw step.
+static Bmscr *emscripten_redraw_bmscr;
+static int emscripten_redraw_flag;
+static int emscripten_redraw_phase;
+
+static void hsp3dish_start_redraw_continuation( Bmscr *target, int flag )
+{
+	emscripten_redraw_bmscr = target;
+	emscripten_redraw_flag = flag;
+	emscripten_redraw_phase = 1;
+}
+
+int hsp3dish_has_native_continuation( void )
+{
+	return emscripten_redraw_phase != 0;
+}
+
+int hsp3dish_run_native_continuation_step( void )
+{
+	Bmscr *target;
+
+	if ( emscripten_redraw_phase == 0 ) return RUNMODE_RUN;
+	target = emscripten_redraw_bmscr;
+
+	if ( emscripten_redraw_flag & 1 ) {
+		switch( emscripten_redraw_phase ) {
+		case 1:
+			target->SendHSPLayerObjectNotice(HSPOBJ_OPTION_LAYER_POSTEFF, HSPOBJ_LAYER_CMD_DRAW);
+			emscripten_redraw_phase = 2;
+			break;
+		case 2:
+			target->DrawAllObjects();
+			target->SetDefaultFont();
+			emscripten_redraw_phase = 3;
+			break;
+		case 3:
+			target->SendHSPLayerObjectNotice(HSPOBJ_OPTION_LAYER_MAX, HSPOBJ_LAYER_CMD_DRAW);
+			emscripten_redraw_phase = 4;
+			break;
+		default:
+			ctx->stat = hgio_redraw( (BMSCR *)target, emscripten_redraw_flag );
+#ifdef USE_ESSPRITE
+			if (target->wid==0) {
+				sprite->updateFrame();
+			}
+#endif
+			emscripten_redraw_phase = 0;
+			break;
+		}
+	} else {
+		switch( emscripten_redraw_phase ) {
+		case 1:
+			ctx->stat = hgio_redraw( (BMSCR *)target, emscripten_redraw_flag );
+			emscripten_redraw_phase = 2;
+			break;
+		case 2:
+			target->SetDefaultFont();
+			target->SendHSPLayerObjectNotice(HSPOBJ_OPTION_LAYER_BG, HSPOBJ_LAYER_CMD_DRAW);
+			target->SendHSPLayerObjectNotice(HSPOBJ_OPTION_LAYER_NORMAL, HSPOBJ_LAYER_CMD_DRAW);
+			emscripten_redraw_phase = 3;
+			break;
+		default:
+			target->SetDefaultFont();
+			emscripten_redraw_phase = 0;
+			break;
+		}
+	}
+
+	return RUNMODE_RUN;
+}
+#endif
+
 
 
 /*----------------------------------------------------------*/
@@ -164,6 +241,8 @@ void ex_mref( PVal *pval, int prm )
 	} else {
 		switch( prm ) {
 		case 0x40:
+			t = HSPCTX_STAT_FLAG;
+			size = sizeof(HSPPTRINT);
 			ptr = &ctx->stat;
 			break;
 		case 0x41:
@@ -646,6 +725,12 @@ static int cmdfunc_extcmd( int cmd )
 		}
 #endif
 #endif
+#ifdef HSPEMSCRIPTEN
+		if (bmscr->objmax) {
+			hsp3dish_start_redraw_continuation( bmscr, p1 );
+			return RUNMODE_RUN;
+		}
+#endif
 		if (p1 & 1) {
 			if (bmscr->objmax) {
 				bmscr->SendHSPLayerObjectNotice(HSPOBJ_OPTION_LAYER_POSTEFF, HSPOBJ_LAYER_CMD_DRAW);
@@ -747,6 +832,7 @@ static int cmdfunc_extcmd( int cmd )
 		bmscr->gx = p2;
 		bmscr->gy = p3;
 		bmscr->gfrate = p4;
+		if ( bmscr->gfrate > 255 ) bmscr->gfrate = 255;
 		//Alertf("OK");
 		break;
 
@@ -940,6 +1026,7 @@ static int cmdfunc_extcmd( int cmd )
 #endif
 		}
 		bmscr = wnd->GetBmscr( p1 );
+		bmscr->Viewcalc_reset();
 		cur_window = p1;
 		hgio_gsel( (BMSCR *)bmscr );
 		break;
@@ -3975,7 +4062,7 @@ static int cmdfunc_extcmd( int cmd )
 
 		if (sprite->sprite_enable) {
 			ctx->stat = sprite->getMapAttribute(p1, p2);
-			code_setva(p_pval, p_aptr, HSPVAR_FLAG_INT, &ctx->stat);
+			code_setva(p_pval, p_aptr, HSPCTX_STAT_FLAG, &ctx->stat);
 		}
 		break;
 	}
@@ -4250,8 +4337,44 @@ static int get_ginfo( int arg )
 }
 
 
-static int reffunc_intfunc_ivalue;
+static int *reffunc_intfunc_ivalue;
+static int64_t reffunc_intfunc_lvalue;
 static HSPREAL reffunc_intfunc_dvalue;
+
+#define OBJINFO_RESULT_INT(x) *reffunc_intfunc_ivalue = (int)(x); break;
+#ifdef HSP64
+#define OBJINFO_RESULT_PTR(x) reffunc_intfunc_lvalue = (int64_t)(x); *type_res = HSPVAR_FLAG_INT64; break;
+#else
+#define OBJINFO_RESULT_PTR(x) *reffunc_intfunc_ivalue = (int)(x); break;
+#endif
+
+static void get_objinfo(int* type_res, int objid, int type)
+{
+	HSPOBJINFO* optr = bmscr->GetHSPObject(objid);
+	switch (type) {
+	case 0: OBJINFO_RESULT_INT(*(int*)optr);
+	case 1: OBJINFO_RESULT_PTR(optr->bm);
+	case 2: OBJINFO_RESULT_PTR(optr->hCld);
+	case 3: OBJINFO_RESULT_INT(optr->owid);
+	case 4: OBJINFO_RESULT_INT(optr->owsize);
+	case 5: OBJINFO_RESULT_INT(optr->varset.type);
+	case 6: OBJINFO_RESULT_PTR(optr->varset.pval);
+	case 7: OBJINFO_RESULT_INT(optr->varset.aptr);
+	case 8: OBJINFO_RESULT_PTR(optr->varset.ptr);
+	case 9: OBJINFO_RESULT_PTR(optr->func_notice);
+	case 10: OBJINFO_RESULT_PTR(optr->func_objprm);
+	case 11: OBJINFO_RESULT_PTR(optr->func_delete);
+	//case 12: OBJINFO_RESULT_PTR(optr->br_back);
+	case 13: OBJINFO_RESULT_INT(optr->backcolor);
+	case 14: OBJINFO_RESULT_INT(optr->fontcolor);
+	case 15: OBJINFO_RESULT_INT(optr->exinfo1);
+	case 16: OBJINFO_RESULT_INT(optr->exinfo2);
+	case 17: OBJINFO_RESULT_PTR(optr->hspctx);
+	case 18: OBJINFO_RESULT_PTR(optr->func_draw);
+	default: throw HSPERR_ILLEGAL_FUNCTION;
+	}
+}
+
 
 static void *reffunc_function( int *type_res, int arg )
 {
@@ -4262,7 +4385,8 @@ static void *reffunc_function( int *type_res, int arg )
 	//		返値のタイプを設定する
 	//
 	*type_res = HSPVAR_FLAG_INT;			// 返値のタイプを指定する
-	ptr = &reffunc_intfunc_ivalue;			// 返値のポインタ
+	ptr = &reffunc_intfunc_lvalue;		// 返値のポインタ
+	reffunc_intfunc_ivalue = (int*)ptr;
 
 	//			'('で始まるかを調べる
 	//
@@ -4276,7 +4400,7 @@ static void *reffunc_function( int *type_res, int arg )
 	case 0x000:								// ginfo
 		i = code_geti();
 		if ( i < 0x100 ) {
-			reffunc_intfunc_ivalue = get_ginfo( i );
+			*reffunc_intfunc_ivalue = get_ginfo( i );
 		} else {
 			reffunc_intfunc_dvalue = hgio_getinfo( i );
 			ptr = &reffunc_intfunc_dvalue;
@@ -4286,14 +4410,12 @@ static void *reffunc_function( int *type_res, int arg )
 
 	case 0x001:								// objinfo
 		{
-		int *iptr;
 		int p1, p2;
 		p1 = code_geti();
 		p2 = code_geti();
 		if ((p1 < 0) || (p1 >= bmscr->objmax)) throw HSPERR_ILLEGAL_FUNCTION;
-		iptr = (int *)bmscr->GetHSPObject(p1);
 		if (p2 < 0) throw HSPERR_ILLEGAL_FUNCTION;
-		reffunc_intfunc_ivalue = iptr[p2];
+		get_objinfo(type_res, p1, p2);
 		break;
 		}
 
@@ -4334,32 +4456,51 @@ static void *reffunc_sysvar( int *type_res, int arg )
 	//		返値のタイプを設定する
 	//
 	*type_res = HSPVAR_FLAG_INT;			// 返値のタイプを指定する
-	ptr = &reffunc_intfunc_ivalue;			// 返値のポインタ
+	ptr = &reffunc_intfunc_lvalue;		// 返値のポインタ
+	reffunc_intfunc_ivalue = (int*)ptr;
 
 	switch( arg ) {
 
 	//	int function
 	case 0x000:								// mousex
-		reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEX ];
+		*reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEX ];
 		break;
 	case 0x001:								// mousey
-		reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEY ];
+		*reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEY ];
 		break;
 	case 0x002:								// mousew
-		reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEW ];
+		*reffunc_intfunc_ivalue = bmscr->savepos[ BMSCR_SAVEPOS_MOSUEW ];
 		bmscr->savepos[ BMSCR_SAVEPOS_MOSUEW ] = 0;
 		break;
 	case 0x003:								// hwnd
 		//ptr = (void *)(&(bmscr->hwnd));
-		reffunc_intfunc_ivalue = sys_hwnd;
+#ifdef HSP64
+		reffunc_intfunc_lvalue = sys_hwnd;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+#else
+		*reffunc_intfunc_ivalue = sys_hwnd;
+#endif
 		break;
 	case 0x004:								// hinstance
 		//ptr = (void *)(&(bmscr->hInst));
-		reffunc_intfunc_ivalue = sys_inst;
+#ifdef HSP64
+		reffunc_intfunc_lvalue = sys_inst;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+#else
+		*reffunc_intfunc_ivalue = sys_inst;
+#endif
 		break;
 	case 0x005:								// hdc
 		//ptr = (void *)(&(bmscr->hdc));
-		reffunc_intfunc_ivalue = sys_hdc;
+#ifdef HSP64
+		reffunc_intfunc_lvalue = sys_hdc;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+#else
+		*reffunc_intfunc_ivalue = sys_hdc;
+#endif
 		break;
 
 	default:
@@ -4507,7 +4648,7 @@ void hsp3extcmd_resume( void )
 }
 
 
-void hsp3extcmd_sysvars(int inst, int hwnd, int hdc)
+void hsp3extcmd_sysvars(HSPPTRINT inst, HSPPTRINT hwnd, HSPPTRINT hdc)
 {
 	sys_inst = inst;
 	sys_hwnd = hwnd;
@@ -4527,7 +4668,7 @@ void hsp3gr_cleanup(void)
 	//
 	if (wnd) {
 		wnd->ClearAllObjects();
-		wnd->Dispose();
+		//wnd->Dispose();
 	}
 }
 
@@ -4550,4 +4691,3 @@ void hsp3excmd_init_mmsystem(int flag)
 		}
 	}
 }
-

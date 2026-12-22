@@ -15,8 +15,9 @@
 
 //	7はVARIANTで予約済み
 
-#define HSPVAR_FLAG_USERDEF 8
-#define HSPVAR_FLAG_MAX 8
+#define HSPVAR_FLAG_INT64 8
+#define HSPVAR_FLAG_USERDEF 9
+#define HSPVAR_FLAG_MAX 9
 
 #define HSPVAR_MODE_NONE -1
 #define HSPVAR_MODE_MALLOC 1
@@ -241,6 +242,7 @@ void HspVarCoreAllocPODArray( PVal *pval, const PVal *pval2, int basesize );
 #define HspVarCoreCnv( in1,in2,in3 ) hspvarproc[in2].Cnv( in3,in1 )		// in1->in2の型にin3ポインタを変換する
 
 #define HspVarCoreGetBlockSize( pv,in1,out ) hspvarproc[(pv)->flag].GetBlockSize( pv,in1,out )
+#define HspVarCoreGetBlockSize64( pv,in1,out ) hspvarproc[(pv)->flag].GetBlockSize64( pv,in1,out )
 #define HspVarCoreAllocBlock( pv,in1,in2 ) hspvarproc[(pv)->flag].AllocBlock( pv,in1,in2 )
 #define HspVarCoreGetUsing( pv,in1 ) hspvarproc[(pv)->flag].GetUsing( in1 )
 

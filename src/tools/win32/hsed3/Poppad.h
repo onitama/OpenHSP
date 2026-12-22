@@ -7,8 +7,12 @@
 #define JPMSG
 
 #define DEFAULT_RUNTIME "hsp3.exe"			// HSP3 runtime
-#define DEFAULT_DLL "\\hspcmp.dll"			// compiler DLL
 
+#ifdef HSP64
+#define DEFAULT_DLL "\\hspcmp_64.dll"			// compiler DLL
+#else
+#define DEFAULT_DLL "\\hspcmp.dll"			// compiler DLL
+#endif
 
 #define IDM_NEW          110
 #define IDM_OPEN         111

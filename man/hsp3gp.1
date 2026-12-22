@@ -1,0 +1,23 @@
+.TH HSP3GP 1 "November 2026" "OpenHSP" "User Commands"
+.SH NAME
+hsp3gp \- run a Hot Soup Processor HGIMG4 program
+.SH SYNOPSIS
+.B hsp3gp
+.RI [ file.ax ]
+.SH DESCRIPTION
+.B hsp3gp
+runs a compiled Hot Soup Processor AX program with the HGIMG4 runtime.
+.PP
+When installed with
+.BR "make install" ,
+this command is a wrapper around the runtime in the OpenHSP installation
+directory.  The default directory is
+.IR /usr/local/lib/openhsp .
+It can be changed with
+.B PREFIX
+or
+.B OPENHSPDIR
+when installing.
+.SH SEE ALSO
+.BR hspcmp (1),
+.BR hsp3dish (1)

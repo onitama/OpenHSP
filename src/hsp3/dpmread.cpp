@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <string>
 
 #ifdef HSPWIN
 #include <windows.h>
@@ -21,8 +22,10 @@ extern HINSTANCE hDllInstance;
 #endif
 
 #include "hsp3config.h"
+#include "hsp3struct.h"
 #include "dpmread.h"
 #include "supio.h"
+#include "hsp3pathio.h"
 
 #include "filepack.h"
 
@@ -41,9 +44,9 @@ void dpm_close( FILE *fp )
 }
 
 
-int dpm_fread( void *mem, int size, FILE *stream )
+ptrdiff_t dpm_fread( void *mem, ptrdiff_t size, FILE *stream )
 {
-	return filepack.pack_fread(stream,mem,size);
+	return (ptrdiff_t)filepack.pack_fread(stream,mem,size);
 }
 
 void* dpm_stream(char* fname)
@@ -61,37 +64,25 @@ void* dpm_stream(char* fname)
 
 /*----------------------------------------------------------------------------------*/
 
-int dpm_ini( char *fname, long dpmofs, int chksum, int deckey, int slot )
+int dpm_ini( char *fname, ptrdiff_t dpmofs, int chksum, int deckey, int slot )
 {
 	//
 	//		DPMファイル読み込みの初期化
 	//
 	char dpmfile[HSP_MAX_PATH];
-
+	if (fname == NULL || strlen(fname) >= sizeof(dpmfile)) return -1;
 	strcpy(dpmfile, fname);
 
 #ifdef HSPWIN
-#ifdef HSPUTF8
-	WCHAR dpmfile_w[HSP_MAX_PATH];
-#endif
 	if ( *fname == 0 ) {
-#ifndef HSPUTF8
-#ifndef HSPWINDLL
-		GetModuleFileName( NULL, dpmfile,_MAX_PATH );
+		std::string module_filename;
+#ifdef HSPWINDLL
+		if (hsp_path_get_module_filename(module_filename, (void*)hDllInstance) != 0) return -1;
 #else
-		GetModuleFileName(hDllInstance, dpmfile, _MAX_PATH);
+		if (hsp_path_get_module_filename(module_filename) != 0) return -1;
 #endif
-#else
-#ifndef HSPWINDLL
-		GetModuleFileName(NULL, dpmfile_w, _MAX_PATH);
-#else
-		GetModuleFileName(hDllInstance, dpmfile_w, _MAX_PATH);
-#endif
-#endif
-
-#ifdef HSPUTF8
-		utf16_to_hsp3(dpmfile, (char *)dpmfile_w, _MAX_PATH);
-#endif
+		if (module_filename.size() >= sizeof(dpmfile)) return -1;
+		memcpy(dpmfile, module_filename.c_str(), module_filename.size() + 1);
 	}
 #endif
 
@@ -108,15 +99,15 @@ void dpm_bye( void )
 }
 
 
-int dpm_read( char *fname, void *readmem, int rlen, int seekofs )
+ptrdiff_t dpm_read( char *fname, void *readmem, ptrdiff_t rlen, ptrdiff_t seekofs )
 {
-	return filepack.pack_fread(fname, readmem, rlen, seekofs);
+	return (ptrdiff_t)filepack.pack_fread(fname, readmem, rlen, seekofs);
 }
 
 
-int dpm_exist( char *fname )
+ptrdiff_t dpm_exist( char *fname )
 {
-	return filepack.pack_flength(fname);
+	return (ptrdiff_t)filepack.pack_flength(fname);
 }
 
 
@@ -139,31 +130,16 @@ int dpm_filecopy( char *fname, char *sname )
 {
 	FILE *fp1;
 	FILE *fp2;
-	int fres;
-	int flen;
-	int xlen;
-	int max=0x8000;
+	size_t fres;
+	size_t flen;
+	size_t xlen;
+	size_t max=0x8000;
 	char *mem;
-#ifdef HSPWIN
-#ifdef HSPUTF8
-	HSPAPICHAR *hactmp1;
-#endif
-#endif
-
-	flen= filepack.pack_flength(fname);
+	flen= (size_t)filepack.pack_flength(fname);
 	if (flen<0) return 1;
 
-#ifdef HSPWIN
-#ifdef HSPUTF8
-	fp2=_wfopen(chartoapichar(sname,&hactmp1),L"wb");
-	freehac(&hactmp1);
+	fp2=hsp_path_fopen(hsp_path::path_view(sname), "wb");
 	if (fp2==NULL) return 1;
-#else
-	fp2=fopen(sname,"wb");if (fp2==NULL) return 1;
-#endif
-#else
-	fp2=fopen(sname,"wb");if (fp2==NULL) return 1;
-#endif
 	fp1 = filepack.pack_fopen(fname);
 	if (fp1 == NULL) {
 		fclose(fp2);
@@ -175,7 +151,7 @@ int dpm_filecopy( char *fname, char *sname )
 		if (flen==0) break;
 		if (flen<max) xlen=flen; else xlen=max;
 		filepack.pack_fread(fp1, mem, xlen);
-		fres = (int)fwrite( mem, 1, xlen, fp2 );
+		fres = fwrite( mem, 1, xlen, fp2 );
 		if (fres<xlen) break;
 		flen-=xlen;
 	}
@@ -198,11 +174,11 @@ void dpm_memfile( void *mem, int size )
 char *dpm_readalloc( char *fname )
 {
 	char *p;
-	int len;
+	int64_t len;
 	len = filepack.pack_flength(fname);
 	if ( len < 0 ) return NULL;
-	p = mem_ini(len + 1);
-	dpm_read(fname, p, len, 0);
+	p = mem_ini((size_t)len + 1);
+	dpm_read(fname, p, (ptrdiff_t)len, 0);
 	p[len] = 0;
 	return p;
 }
@@ -213,5 +189,3 @@ void* dpm_getfilepack(void)
 {
 	return &filepack;
 }
-
-

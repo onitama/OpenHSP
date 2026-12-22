@@ -34,7 +34,7 @@
 */
 /*------------------------------------------------------------*/
 
-static int *notice_ptr;
+static HSPPTRINT *notice_ptr;
 static int bmscr_obj_ival;
 static double bmscr_obj_dval;
 static WNDPROC DefEditProc;
@@ -142,7 +142,7 @@ LRESULT CALLBACK MyButtonProc( HWND hwnd , UINT msg , WPARAM wp , LPARAM lp ) {
 	return CallWindowProc( DefButtonProc , hwnd , msg , wp , lp);
 }
 
-void SetObjectEventNoticePtr( int *ptr )
+void SetObjectEventNoticePtr( HSPPTRINT *ptr )
 {
 	//		イベント時の値ポインタを設定
 	//
@@ -246,11 +246,12 @@ static void Object_StrInput( HSPOBJINFO *info, int wparam )
 	cid = GetDlgCtrlID( info->hCld );
 	
 	if (size < 0x8000) {
-			bigbuf = minp;
-		val = GetDlgItemText( hwnd, cid, minp, 0x7fff );
-	} else {
-		bigbuf = (HSPAPICHAR*)sbAlloc( size+1 );
-		val = GetDlgItemText( hwnd, cid, bigbuf, size );
+		bigbuf = minp;
+		val = GetDlgItemText(hwnd, cid, minp, 0x8000);
+	}
+	else {
+		bigbuf = (TCHAR*)sbAlloc((size + 1) * sizeof(TCHAR));
+		val = GetDlgItemText(hwnd, cid, bigbuf, size + 1);
 	}
 
 	if ( val == 0 ) {
@@ -1137,6 +1138,5 @@ int Bmscr::AddHSPObjectLayer(int sizex, int sizey, int layer, int val, int mode,
 
 	return id;
 }
-
 
 

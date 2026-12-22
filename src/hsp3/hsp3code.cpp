@@ -4,10 +4,17 @@
 //	(中間言語展開およびパラメーター取得)
 //	onion software/onitama 2004/6
 //
+#include "hsp3struct.h"
+#include "hspvar_core.h"
+#include <cstddef>
+#include <cstdint>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef HSPEMSCRIPTEN
+#include <deque>
+#endif
 #include <map>
 using namespace std;
 
@@ -22,6 +29,7 @@ using namespace std;
 #include "hsp3debug.h"
 #include "hsp3int.h"
 #include "hsp3utfcnv.h"
+#include "hsp3pathio.h"
 
 /*------------------------------------------------------------*/
 /*
@@ -40,7 +48,7 @@ static int val,type,exflg;
 static short csvalue, csvalue2;
 static int hspevent_opt;		// Event enable flag
 static MPModVarData modvar_init;
-static int sptr_res;
+static HSPPTRINT sptr_res;
 static int arrayobj_flag;
 
 static HSPEXINFO mem_exinfo;	// HSPEXINFO本体
@@ -131,7 +139,8 @@ static int parse_strmap(char* strmap, int mode)
 	//
 	int idmax = -1;
 	int curline;
-	int maxline, header_size;
+	int maxline;
+	size_t header_size;
 	CStrNote note;
 	char* p;
 	char* pres;
@@ -906,7 +915,7 @@ char *code_getas(void)
 	chartoapichar(s, &hactmp1);
 	apichartoansichar(hactmp1, &actmp1);
 	freehac(&hactmp1);
-	sbCopy(&hspctx->stmp,actmp1,strlen(actmp1)+1);
+	sbCopy(&hspctx->stmp,actmp1,(int)strlen(actmp1)+1);
 	freeac(&actmp1);
 	return hspctx->stmp;
 #else
@@ -927,7 +936,7 @@ char *code_getads(const char *defval)
 	chartoapichar(s, &hactmp1);
 	apichartoansichar(hactmp1, &actmp1);
 	freehac(&hactmp1);
-	sbCopy(&hspctx->stmp,actmp1,strlen(actmp1)+1);
+	sbCopy(&hspctx->stmp,actmp1,(int)strlen(actmp1)+1);
 	freeac(&actmp1);
 	return hspctx->stmp;
 #else
@@ -961,8 +970,11 @@ int code_geti( void )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
 	if ( mpval->flag != HSPVAR_FLAG_INT ) {
-		if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) throw HSPERR_TYPE_MISMATCH;
-		return (int)(*(double *)(mpval->pt));		// doubleの時はintに変換
+		if (mpval->flag == HSPVAR_FLAG_DOUBLE)
+			return (int)(*(double*)(mpval->pt));
+		if (mpval->flag == HSPVAR_FLAG_INT64)
+			return (int)(*(int64_t*)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(int *)(mpval->pt);
 }
@@ -976,10 +988,49 @@ int code_getdi( const int defval )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { return defval; }
 	if ( mpval->flag != HSPVAR_FLAG_INT ) {
-		if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) throw HSPERR_TYPE_MISMATCH;
-		return (int)(*(double *)(mpval->pt));		// doubleの時はintに変換
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int)(*(double *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (int)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(int *)(mpval->pt);
+}
+
+
+int64_t code_getl( void )
+{
+	//		数値パラメーターを取得
+	//
+	int chk;
+	chk = code_get();
+	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
+	if ( mpval->flag != HSPVAR_FLAG_INT64 ) {
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (int64_t)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int64_t)(*(double *)(mpval->pt));
+		 throw HSPERR_TYPE_MISMATCH;
+	}
+	return *(int64_t *)(mpval->pt);
+}
+
+
+int64_t code_getdl( const int64_t defval )
+{
+	//		数値パラメーターを取得(デフォルト値あり)
+	//
+	int chk;
+	chk = code_get();
+	if ( chk<=PARAM_END ) { return defval; }
+	if ( mpval->flag != HSPVAR_FLAG_INT64 ) {
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (int64_t)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_DOUBLE )
+			return (int64_t)(*(double *)(mpval->pt));
+		 throw HSPERR_TYPE_MISMATCH;
+	}
+	return *(int64_t *)(mpval->pt);
 }
 
 
@@ -991,8 +1042,11 @@ double code_getd( void )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { throw HSPERR_NO_DEFAULT; }
 	if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) {
-		if ( mpval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		return (double)(*(int *)(mpval->pt));		// intの時はdoubleに変換
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (double)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (double)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(double *)(mpval->pt);
 }
@@ -1006,8 +1060,11 @@ double code_getdd( const double defval )
 	chk = code_get();
 	if ( chk<=PARAM_END ) { return defval; }
 	if ( mpval->flag != HSPVAR_FLAG_DOUBLE ) {
-		if ( mpval->flag != HSPVAR_FLAG_INT ) throw HSPERR_TYPE_MISMATCH;
-		return (double)(*(int *)(mpval->pt));		// intの時はdoubleに変換
+		if ( mpval->flag == HSPVAR_FLAG_INT )
+			return (double)(*(int *)(mpval->pt));
+		if ( mpval->flag == HSPVAR_FLAG_INT64 )
+			return (double)(*(int64_t *)(mpval->pt));
+		throw HSPERR_TYPE_MISMATCH;
 	}
 	return *(double *)(mpval->pt);
 }
@@ -1291,17 +1348,99 @@ static void customstack_delete( STRUCTDAT *st, char *stackptr )
 	}
 }
 
+#ifdef HSPEMSCRIPTEN
+// Emscripten advances HSP from the browser/node main loop, so C++ callers
+// cannot rely on nested interpreter calls completing synchronously. Callback
+// frames snapshot callback-visible system variables and are resumed by the root
+// executor; command-style #deffunc calls use the normal custom function stack
+// frame and still unwind through cmdfunc_return().
+struct HspEmscriptenContinuationFrame {
+	const unsigned short *target_pc;
+	const unsigned short *return_pc;
+	int callback_flag;
+	HSPPTRINT iparam;
+	HSPPTRINT wparam;
+	HSPPTRINT lparam;
+	HSPPTRINT stat;
+	int strsize;
+	char refstr[HSPCTX_REFSTR_MAX];
+	double refdval;
+};
+
+static deque<HspEmscriptenContinuationFrame> emscripten_continuation_queue;
+static int emscripten_continuation_active = 0;
+static int emscripten_continuation_stacklev = -1;
+static int emscripten_continuation_old_callback_flag = 0;
+
+static void code_emscripten_reset_continuation( void )
+{
+	emscripten_continuation_queue.clear();
+	emscripten_continuation_active = 0;
+	emscripten_continuation_stacklev = -1;
+	emscripten_continuation_old_callback_flag = 0;
+}
+
+static void code_emscripten_finish_continuation( int type, int stacklev )
+{
+	if (( emscripten_continuation_active == 0 ) || ( type != TYPE_EX_SUBROUTINE )) return;
+	if ( stacklev != emscripten_continuation_stacklev ) return;
+
+	hspctx->callback_flag = emscripten_continuation_old_callback_flag;
+	emscripten_continuation_active = 0;
+	emscripten_continuation_stacklev = -1;
+}
+
+static void code_emscripten_enqueue_callback( const unsigned short *pc, const unsigned short *retpc, int callback_flag )
+{
+	HspEmscriptenContinuationFrame frame;
+	frame.target_pc = pc;
+	frame.return_pc = retpc;
+	frame.callback_flag = callback_flag;
+	frame.iparam = hspctx->iparam;
+	frame.wparam = hspctx->wparam;
+	frame.lparam = hspctx->lparam;
+	frame.stat = hspctx->stat;
+	frame.strsize = hspctx->strsize;
+	if ( hspctx->refstr != NULL ) {
+		strncpy( frame.refstr, hspctx->refstr, HSPCTX_REFSTR_MAX - 1 );
+		frame.refstr[HSPCTX_REFSTR_MAX - 1] = 0;
+	} else {
+		frame.refstr[0] = 0;
+	}
+	frame.refdval = hspctx->refdval;
+	emscripten_continuation_queue.push_back( frame );
+}
+
+int code_emscripten_has_continuation( void )
+{
+	return (( emscripten_continuation_active == 0 ) && ( emscripten_continuation_queue.empty() == false ));
+}
+
+int code_emscripten_is_continuation_active( void )
+{
+	return (( emscripten_continuation_active != 0 ) || ( emscripten_continuation_queue.empty() == false ));
+}
+#endif
+
 void cmdfunc_return( void )
 {
 	//		return execute
 	//
 	STMDATA *stm;
 	HSPROUTINE *r;
+#ifdef HSPEMSCRIPTEN
+	int return_type;
+	int return_stacklev;
+#endif
 
 	if ( StackGetLevel == 0 ) throw HSPERR_RETURN_WITHOUT_GOSUB;
 
 	stm = StackPeek;
 	r = (HSPROUTINE *)STM_GETPTR(stm);
+#ifdef HSPEMSCRIPTEN
+	return_type = stm->type;
+	return_stacklev = r->stacklev;
+#endif
 
 	if ( stm->type == TYPE_EX_CUSTOMFUNC ) {
 		customstack_delete( r->param, (char *)(r+1) );	// カスタム命令のローカルメモリを解放
@@ -1314,12 +1453,15 @@ void cmdfunc_return( void )
 	code_next();
 
 	StackPop();
+#ifdef HSPEMSCRIPTEN
+	code_emscripten_finish_continuation( return_type, return_stacklev );
+#endif
 
 	hspctx->runmode = RUNMODE_RUN;
 }
 
 #ifdef HSPEMSCRIPTEN
-static void cmdfunc_gosub( unsigned short *subr, unsigned short *retpc )
+static int cmdfunc_gosub( unsigned short *subr, unsigned short *retpc )
 {
 	//		gosub execute
 	//
@@ -1331,6 +1473,35 @@ static void cmdfunc_gosub( unsigned short *subr, unsigned short *retpc )
 	StackPush( TYPE_EX_SUBROUTINE, (char *)&r, sizeof(HSPROUTINE) );
 
 	code_setpc( subr );
+	return r.stacklev;
+}
+
+int code_emscripten_run_continuation_step( void )
+{
+	HspEmscriptenContinuationFrame frame;
+
+	if ( code_emscripten_has_continuation() == 0 ) return RUNMODE_RUN;
+
+	frame = emscripten_continuation_queue.front();
+	emscripten_continuation_queue.pop_front();
+
+	hspctx->iparam = frame.iparam;
+	hspctx->wparam = frame.wparam;
+	hspctx->lparam = frame.lparam;
+	hspctx->stat = frame.stat;
+	hspctx->strsize = frame.strsize;
+	if ( hspctx->refstr != NULL ) {
+		strncpy( hspctx->refstr, frame.refstr, HSPCTX_REFSTR_MAX - 1 );
+		hspctx->refstr[HSPCTX_REFSTR_MAX - 1] = 0;
+	}
+	hspctx->refdval = frame.refdval;
+
+	emscripten_continuation_active = 1;
+	emscripten_continuation_old_callback_flag = hspctx->callback_flag;
+	hspctx->callback_flag = frame.callback_flag;
+	emscripten_continuation_stacklev = cmdfunc_gosub( (unsigned short *)frame.target_pc, (unsigned short *)frame.return_pc );
+
+	return RUNMODE_RUN;
 }
 #else
 static int cmdfunc_gosub( unsigned short *subr )
@@ -1374,9 +1545,9 @@ static int cmdfunc_gosub( unsigned short *subr )
 #endif
 
 
-static int code_callfunc( int cmd )
+static void code_callfunc_enter( int cmd )
 {
-	//	ユーザー拡張命令を呼び出す
+	//	ユーザー拡張命令を呼び出す準備
 	//
 	STRUCTDAT *st;
 	HSPROUTINE *r;
@@ -1399,6 +1570,18 @@ static int code_callfunc( int cmd )
 
 	mcs = (unsigned short *)( hspctx->mem_mcs + (hspctx->mem_ot[ st->otindex ]) );
 	code_next();
+}
+
+static int code_callfunc( int cmd )
+{
+	//	ユーザー拡張命令を呼び出す
+	//
+	code_callfunc_enter( cmd );
+#ifdef HSPEMSCRIPTEN
+	// Command-style calls enter frames asynchronously. A nested deffunc return
+	// must not finish the enclosing synchronous defcfunc evaluation.
+	const int function_sublev = hspctx->sublev;
+#endif
 
 	//		命令内で呼び出しを完結させる
 	//
@@ -1413,6 +1596,9 @@ static int code_callfunc( int cmd )
 			}
 			if ( hspctx->runmode == RUNMODE_RETURN ) {
 				cmdfunc_return();
+#ifdef HSPEMSCRIPTEN
+				if ( hspctx->sublev >= function_sublev ) continue;
+#endif
 				break;
 			} else {
 				if (hspctx->callback_flag) {
@@ -1530,6 +1716,15 @@ void code_expandstruct( char *p, STRUCTDAT *st, int option )
 			//*(double *)out = code_getd();
 			double d = code_getd();
 			memcpy(out, &d, sizeof(double));
+			break;
+			}
+		case MPTYPE_INT64:
+			*(int64_t *)out = code_getdl(0);
+			break;
+		case MPTYPE_FLOAT:
+			{
+			float d = (float)code_getd();
+			memcpy(out, &d, sizeof(float));
 			break;
 			}
 		case MPTYPE_LOCALSTRING:
@@ -1666,7 +1861,7 @@ char* code_estmppush(char* ptr)
 	char* mystr = ptr;
 	if (mystr == NULL) mystr = "";
 
-	int size = strlen(mystr);
+	int size = (int)strlen(mystr);
 	int mysize = (size + 3) & 0xfffffffc;
 	int prevptr = hspctx->estmp_ptr;
 
@@ -1720,8 +1915,15 @@ char *code_getsptr( int *type )
 		bp = (char *)&sptr_res;
 	} else {
 		fl = mpval->flag;
-		bp = mpval->pt;
-		if (( fl != HSPVAR_FLAG_INT )&&( fl != HSPVAR_FLAG_STR )) {
+		if ( fl == HSPVAR_FLAG_INT ) {
+			sptr_res = *(int*)mpval->pt;
+			bp = (char *)&sptr_res;
+		} else if ( fl == HSPVAR_FLAG_INT64 ) {
+			sptr_res = *(HSPPTRINT *)mpval->pt;
+			bp = (char *)&sptr_res;
+		} else if ( fl == HSPVAR_FLAG_STR ) {
+			bp = mpval->pt;
+		} else {
 			throw HSPERR_TYPE_MISMATCH;
 		}
 	}
@@ -1736,6 +1938,7 @@ char *code_getsptr( int *type )
 /*------------------------------------------------------------*/
 
 static int reffunc_intfunc_ivalue;
+static int64_t reffunc_intfunc_lvalue;
 
 /*
 	rev 43
@@ -1772,7 +1975,12 @@ static int cmdfunc_custom( int cmd )
 	st = &hspctx->mem_finfo[cmd];
 	if ( st->index != STRUCTDAT_INDEX_FUNC ) throw HSPERR_SYNTAX;
 
+#ifdef HSPEMSCRIPTEN
+	code_callfunc_enter( cmd );
+	return RUNMODE_RUN;
+#else
 	return code_callfunc( cmd );
+#endif
 }
 
 
@@ -1801,14 +2009,21 @@ static void *reffunc_custom( int *type_res, int arg )
 
 	*type_res = funcres;					// 返値のタイプを指定する
 	switch( funcres ) {						// 返値のポインタを設定する
-	case TYPE_STRING:
+	case HSPVAR_FLAG_STR:
 		ptr = hspctx->refstr;
 		break;
-	case TYPE_DNUM:
+	case HSPVAR_FLAG_DOUBLE:
 		ptr = &hspctx->refdval;
 		break;
-	case TYPE_INUM:
+	case HSPVAR_FLAG_INT:
 		ptr = &hspctx->stat;
+		break;
+	case HSPVAR_FLAG_INT64:
+#ifdef HSP64
+		ptr = &hspctx->stat;
+#else
+		ptr = &reffunc_intfunc_lvalue;
+#endif
 		break;
 	default:
 		if ( hspctx->runmode == RUNMODE_END ) {
@@ -1983,6 +2198,10 @@ static void cmdfunc_return_setval( void )
 	case HSPVAR_FLAG_DOUBLE:
 		hspctx->refdval = *(double *)mpval->pt;
 		break;
+	case HSPVAR_FLAG_INT64:
+		reffunc_intfunc_lvalue = *(int64_t *)mpval->pt;
+		hspctx->stat = (HSPPTRINT)reffunc_intfunc_lvalue;
+		break;
 	default:
 		throw HSPERR_TYPE_MISMATCH;
 	}
@@ -2036,6 +2255,9 @@ static int cmdfunc_prog( int cmd )
 	//
 
 	int p1,p2,p3,p4,p5;
+#ifdef HSP64
+	int64_t lp1;
+#endif
 
 	code_next();							// 次のコードを取得(最初に必ず必要です)
 
@@ -2237,13 +2459,21 @@ static int cmdfunc_prog( int cmd )
 		{
 		PVal *pval_m;
 		pval_m = code_getpval();
+#ifdef HSP64
+		lp1 = code_getl();
+#else
 		p1 = code_geti();
+#endif
 		p2 = code_geti();
 		p3 = code_getdi( HSPVAR_FLAG_INT );
 		if ( p2<=0 ) throw HSPERR_ILLEGAL_FUNCTION;
 		if ( HspVarCoreGetProc(p3)->flag == 0 ) throw HSPERR_ILLEGAL_FUNCTION;
 		if (pval_m->support & HSPVAR_SUPPORT_FIXEDVALUE) throw HSPERR_FIXED_VARVALUE;
+#ifdef HSP64
+		HspVarCoreDupPtr( pval_m, p3, (void *)lp1, p2 );
+#else
 		HspVarCoreDupPtr( pval_m, p3, (void *)p1, p2 );
+#endif
 		break;
 		}
 
@@ -2372,7 +2602,12 @@ static int cmdfunc_prog( int cmd )
 			p2++;
 		}
 		if ( otbak != NULL ) {
+#ifdef HSPEMSCRIPTEN
+			// code_getlb2 has already decoded the next instruction.
+			cmdfunc_gosub( otbak, mcsbak );
+#else
 			code_call( otbak );
+#endif
 			return hspctx->runmode;
 		}
 		break;
@@ -2473,7 +2708,8 @@ static void *reffunc_sysvar( int *type_res, int arg )
 		reffunc_intfunc_ivalue = vercode | mvscode;
 		break;
 	case 0x003:								// stat
-		reffunc_intfunc_ivalue = hspctx->stat;
+		*type_res = HSPCTX_STAT_FLAG;
+		ptr = &hspctx->stat;
 		break;
 	case 0x004:								// cnt
 		reffunc_intfunc_ivalue = hspctx->mem_loop[hspctx->looplev].cnt;
@@ -2482,7 +2718,8 @@ static void *reffunc_sysvar( int *type_res, int arg )
 		reffunc_intfunc_ivalue = hspctx->err;
 		break;
 	case 0x006:								// strsize
-		reffunc_intfunc_ivalue = hspctx->strsize;
+		*type_res = HSPCTX_STAT_FLAG;
+		ptr = &hspctx->strsize;
 		break;
 	case 0x007:								// looplev
 		reffunc_intfunc_ivalue = hspctx->looplev;
@@ -2491,6 +2728,23 @@ static void *reffunc_sysvar( int *type_res, int arg )
 		reffunc_intfunc_ivalue = hspctx->sublev;
 		break;
 
+#ifdef HSP64
+	case 0x009:								// iparam
+		reffunc_intfunc_lvalue = hspctx->iparam;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+		break;
+	case 0x00a:								// wparam
+		reffunc_intfunc_lvalue = hspctx->wparam;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+		break;
+	case 0x00b:								// lparam
+		reffunc_intfunc_lvalue = hspctx->lparam;
+		*type_res = HSPVAR_FLAG_INT64;
+		ptr = &reffunc_intfunc_lvalue;
+		break;
+#else
 	case 0x009:								// iparam
 		reffunc_intfunc_ivalue = hspctx->iparam;
 		break;
@@ -2500,6 +2754,7 @@ static void *reffunc_sysvar( int *type_res, int arg )
 	case 0x00b:								// lparam
 		reffunc_intfunc_ivalue = hspctx->lparam;
 		break;
+#endif
 	case 0x00c:								// refstr
 		*type_res = HSPVAR_FLAG_STR;
 		ptr = (void *)hspctx->refstr;
@@ -2508,7 +2763,6 @@ static void *reffunc_sysvar( int *type_res, int arg )
 		*type_res = HSPVAR_FLAG_DOUBLE;
 		ptr = (void *)&hspctx->refdval;
 		break;
-
 	default:
 		throw HSPERR_UNSUPPORTED_FUNCTION;
 	}
@@ -2578,9 +2832,12 @@ HSP3TYPEINFO *code_gettypeinfo( int type )
 	}
 
 	if ( id >= tinfo_cur ) {
+		int old_cur = tinfo_cur;
 		tinfo_cur = id + 1;
 		hsp3tinfo = (HSP3TYPEINFO *)sbExpand( (char *)hsp3tinfo, sizeof(HSP3TYPEINFO) * tinfo_cur );
-		hsp3typeinit_default( id );
+		for ( int i = old_cur; i < tinfo_cur; i++ ) {
+			hsp3typeinit_default( i );
+		}
 	}
 	info = GetTypeInfoPtr( id );
 	return info;
@@ -2628,6 +2885,9 @@ void code_resetctx( HSPCTX *ctx )
 	ctx->notep_pval = NULL;
 	ctx->msgfunc = code_def_msgfunc;
 	ctx->callback_flag = 0;
+#ifdef HSPEMSCRIPTEN
+	code_emscripten_reset_continuation();
+#endif
 }
 
 HSPCTX *code_getctx( void )
@@ -2678,7 +2938,7 @@ void code_call( const unsigned short *pc )
 	//
 	mcs = mcsbak;
 #ifdef HSPEMSCRIPTEN
-	cmdfunc_gosub( (unsigned short *)pc, mcs );
+	code_emscripten_enqueue_callback( pc, mcs, 0 );
 #else
 	cmdfunc_gosub( (unsigned short *)pc );
 #endif
@@ -2691,13 +2951,13 @@ void code_callback(const unsigned short *pc)
 	//		コールバックのサブルーチンジャンプを行なう
 	//
 	mcs = mcsbak;
-	hspctx->callback_flag = 1;
 #ifdef HSPEMSCRIPTEN
-	cmdfunc_gosub((unsigned short *)pc, mcs);
+	code_emscripten_enqueue_callback( pc, mcs, 1 );
 #else
+	hspctx->callback_flag = 1;
 	cmdfunc_gosub((unsigned short *)pc);
-#endif
 	hspctx->callback_flag = 0;
+#endif
 	if (hspctx->runmode == RUNMODE_END) return;
 	hspctx->runmode = RUNMODE_RUN;
 }
@@ -2822,7 +3082,7 @@ int code_getdebug_varid(PVal* pv)
 	int id = -1;
 	if (mem_di_val) {
 		char *p = (char *)hspctx->mem_var;
-		id = (((char*)pv) - p ) / sizeof(PVal);
+		id = (int)(((char*)pv) - p ) / sizeof(PVal);
 		if ((id < 0) || (id >= maxvar)) return -1;
 	}
 	return id;
@@ -2911,13 +3171,13 @@ static void *code_cnv_getv( void )
 	return (void *)ptr;
 }
 
-static int code_cnv_realloc( PVal *pv, int size, int mode )
+static int code_cnv_realloc( PVal *pv, HSPPTRINT size, int mode )
 {
 	//		変数データバッファを拡張(2.61互換用)
 	//
 	PDAT *ptr;
 	ptr = HspVarCorePtrAPTR( pv, 0 );
-	HspVarCoreAllocBlock( pv, ptr, size );
+	HspVarCoreAllocBlock( pv, ptr, (int)size );
 	return 0;
 }
 
@@ -2998,9 +3258,13 @@ void code_init( void )
 	//		3.1拡張フィールド
 	exinfo->HspFunc_varname = code_getdebug_varname;
 	exinfo->HspFunc_seekvar = code_getdebug_seekvar;
-
 	exinfo->HspFunc_prm_getns = code_gets;
 	exinfo->HspFunc_prm_getnds = code_getds;
+
+	//		3.8拡張フィールド
+	exinfo->HspFunc_prm_getl = code_getl;
+	exinfo->HspFunc_prm_getdl = code_getdl;
+
 	//		HSPCTXにコピーする
 	//
 	memcpy( &hspctx->exinfo, exinfo, sizeof(HSPEXINFO30) );
@@ -3035,7 +3299,7 @@ void code_init( void )
 
 	//		プラグイン追加の準備
 	//
-	tinfo_cur = HSP3_TYPE_USER;
+	// tinfo_cur はビルトイン拡張が使用した値のまま残す (リセットしない)
 
 #ifdef HSPDEBUG
 	//		デバッグ情報の初期化
@@ -3229,10 +3493,17 @@ rerun:
 			if ( dbgmode ) code_dbgtrace();					// トレースモード時の処理
 #endif
 
+			if ( code_emscripten_has_continuation() ) {
+				return code_emscripten_run_continuation_step();
+			}
+
 			if ( GetTypeInfoPtr( type )->cmdfunc( val ) ) {	// タイプごとの関数振り分け
 				if ( hspctx->runmode == RUNMODE_RETURN ) {
 					cmdfunc_return();
 				} else {
+					if (hspctx->callback_flag) {
+						if ((hspctx->runmode != RUNMODE_RUN) && (hspctx->runmode != RUNMODE_END) && (hspctx->runmode != RUNMODE_LOGMES)) throw HSPERR_INVALID_CALLBACK;
+					}
 					hspctx->msgfunc( hspctx );
 				}
 				if ((hspctx->runmode == RUNMODE_END) || (hspctx->runmode == RUNMODE_ERROR)) {
@@ -3292,7 +3563,7 @@ int code_execcmd2( void )
 */
 /*------------------------------------------------------------*/
 
-static int call_eventfunc( int option, int event, int prm1, int prm2, void *prm3 )
+static int call_eventfunc( int option, int event, HSPPTRINT prm1, HSPPTRINT prm2, void *prm3 )
 {
 	//		各タイプのイベントコールバックを呼び出す
 	//
@@ -3332,12 +3603,13 @@ HSPEVENT_ENABLE_PICLOAD,	// HSPEVENT_GETPICSIZE
 HSPEVENT_ENABLE_PICLOAD,	// HSPEVENT_PICLOAD
 };
 
-int code_event( int event, int prm1, int prm2, void *prm3 )
+int code_event( int event, HSPPTRINT prm1, HSPPTRINT prm2, void *prm3 )
 {
 	//		HSP内部イベント実行
 	//		(result:0=Not care/1=Done)
 	//
 	int res;
+	int64_t sz;
 	res = call_eventfunc( evcategory[event], event, prm1, prm2, prm3 ); 
 	if ( res ) return res;
 
@@ -3367,19 +3639,19 @@ int code_event( int event, int prm1, int prm2, void *prm3 )
 		break;
 	case HSPEVENT_FREAD:
 		// fread (fseek,size,loadptr)
-		res = dpm_read( hspctx->fnbuffer, prm3, prm2, prm1 );
-		if ( res < 0 ) throw HSPERR_FILE_IO;
-		hspctx->strsize = res;
+		sz = dpm_read( hspctx->fnbuffer, prm3, prm2, prm1 );
+		if ( sz < 0 ) throw HSPERR_FILE_IO;
+		hspctx->strsize = (HSPPTRINT)sz;
 		break;
 	case HSPEVENT_FWRITE:
 		// fwrite (fseek,size,saveptr)
-		res = hsp3_binsave(hspctx->fnbuffer, prm3, prm2, prm1);
-		if ( res < 0 ) throw HSPERR_FILE_IO;
-		hspctx->strsize = res;
+		sz = hsp3_binsave(hspctx->fnbuffer, prm3, prm2, prm1);
+		if ( sz < 0 ) throw HSPERR_FILE_IO;
+		hspctx->strsize = (HSPPTRINT)sz;
 		break;
 	case HSPEVENT_FEXIST:
 		// exist (n/a,n/a,n/a)
-		hspctx->strsize = dpm_exist( hspctx->fnbuffer );
+		hspctx->strsize = (HSPPTRINT)dpm_exist( hspctx->fnbuffer );
 		break;
 	case HSPEVENT_FDELETE:
 		// delete (n/a,n/a,n/a)
@@ -3406,7 +3678,7 @@ int code_event( int event, int prm1, int prm2, void *prm3 )
 		{
 		char **p;
 		dirlist_target = sbAlloc( 0x1000 );
-		hspctx->stat = dirlist( hspctx->fnbuffer, &dirlist_target, prm1 );
+		hspctx->stat = dirlist( hspctx->fnbuffer, &dirlist_target, (int)prm1 );
 		p = (char **)prm3;
 		*p = dirlist_target;
 		break;
@@ -3497,7 +3769,7 @@ int code_isirq( int id )
 }
 
 
-int code_sendirq( int id, int iparam, int wparam, int lparam )
+int code_sendirq( int id, int iparam, HSPPTRINT wparam, HSPPTRINT lparam )
 {
 	//		指定したIRQイベントを発生
 	//
@@ -3520,7 +3792,7 @@ int code_isuserirq( void )
 }
 
 
-int code_irqresult( int *value )
+int code_irqresult( HSPPTRINT *value )
 {
 	//		IRQイベントの戻り値を取得する
 	//
@@ -3529,7 +3801,7 @@ int code_irqresult( int *value )
 }
 
 
-int code_checkirq( int id, int message, int wparam, int lparam )
+int code_checkirq( int id, int message, HSPPTRINT wparam, HSPPTRINT lparam )
 {
 	//		指定したメッセージに対応するイベントを発生
 	//
@@ -3599,7 +3871,7 @@ IRQDAT *code_addirq( void )
 }
 
 
-void code_execirq( IRQDAT *irq, int wparam, int lparam )
+void code_execirq( IRQDAT *irq, HSPPTRINT wparam, HSPPTRINT lparam )
 {
 	//		IRQを実行する
 	//
@@ -3797,6 +4069,18 @@ void code_adddbg( char *name, int val )
 }
 
 
+void code_adddbg( char *name, int64_t val )
+{
+	char tmp[32];
+#ifdef HSPWIN
+	_i64toa( val, tmp, 10 );
+#else
+	sprintf( tmp, "%ld", val);
+#endif
+	code_adddbg( name, tmp );
+}
+
+
 void code_adddbg2( char *name, int val )
 {
 	char tmp[32];
@@ -3959,6 +4243,8 @@ char *code_dbgvarinf( char *target, int option )
 	code_inidbg();
 	max = maxvar;
 
+	int lang = hspctx->language;
+
 	if ( target == NULL ) {
 		for(i=0;i<max;i++) {
 			name = code_getdebug_varname( i );
@@ -3983,22 +4269,42 @@ char *code_dbgvarinf( char *target, int option )
 
 	pv = &hspctx->mem_var[id];
 	proc = HspVarCoreGetProc(pv->flag);
-	code_adddbg2( "変数名", name );
-	code_adddbg2( "型", proc->vartype_name );
+
+	char* msg1 = "Variable";
+	char* msg2 = "Type";
+	char* msg3 = "Array";
+	char* msg4 = "Mode";
+	char* msg5 = "Memory Size";
+	char* msg6 = "Buffer Size";
+	char* msg7 = "Detail:";
+
+	if (lang == HSPCTX_LANGUAGE_JP) {
+		msg1 = "変数名";
+		msg2 = "型";
+		msg3 = "配列";
+		msg4 = "モード";
+		msg5 = "使用サイズ";
+		msg6 = "バッファサイズ";
+		msg7 = "内容:";
+	}
+
+	code_adddbg2( msg1, name );
+	code_adddbg2( msg2, proc->vartype_name );
 	sprintf( tmp, "(%d,%d,%d,%d)",pv->len[1],pv->len[2],pv->len[3],pv->len[4] );
-	code_adddbg2( "配列", tmp );
-	code_adddbg2( "モード", pv->mode );
-	code_adddbg2( "使用サイズ", pv->size );
+	code_adddbg2( msg3, tmp );
+	code_adddbg2( msg4, pv->mode );
+	code_adddbg2( msg5, pv->size );
 
 	HspVarCoreReset( pv );
 	src = proc->GetPtr( pv );
 	padr = (char *)proc->GetBlockSize( pv, src, &size );
-	code_adddbg2( "バッファサイズ", size );
+	code_adddbg2( msg6, size );
 
 	switch( pv->flag ) {
 	case HSPVAR_FLAG_STR:
 	case HSPVAR_FLAG_DOUBLE:
 	case HSPVAR_FLAG_INT:
+	case HSPVAR_FLAG_INT64:
 		if ( pv->flag != HSPVAR_FLAG_STR ) {
 			p = (char *)HspVarCoreCnv( pv->flag, HSPVAR_FLAG_STR, src );
 		} else {
@@ -4008,17 +4314,17 @@ char *code_dbgvarinf( char *target, int option )
 		if ( orgsize >= 1024 ) {
 			strncpy( hspctx->stmp, p, 1023 );
 			p = hspctx->stmp; p[1023] = 0;
-			sprintf( tmp, "(内容%dbytesの一部を表示しています)\r\n",orgsize );
+			sprintf( tmp, "(... Total %dbytes)\r\n",orgsize );
 			sbStrAdd( &dbgbuf, tmp );
 		}
-		code_adddbg( "内容:", p );
+		code_adddbg(msg7, p );
 		break;
 	case HSPVAR_FLAG_LABEL:
 	default:
 		{
 		char tmpbuf[256];
 		code_dbgvarinf_ext( pv, src, tmpbuf );
-		code_adddbg( "内容:", tmpbuf );
+		code_adddbg(msg7, tmpbuf );
 		break;
 		}
 	}
@@ -4137,5 +4443,3 @@ void code_dbgtrace( void )
 
 
 #endif
-
-

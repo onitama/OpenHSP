@@ -4,15 +4,16 @@
 //
 #ifndef __dpmread_h
 #define __dpmread_h
+#include <stddef.h>
 
-int dpm_ini( char *dpmfile, long dpmofs, int chksum, int deckey, int slot=0 );
+int dpm_ini( char *dpmfile, ptrdiff_t dpmofs, int chksum, int deckey, int slot=0 );
 void dpm_bye( void );
 
 FILE *dpm_open( char *fname );
-int dpm_fread( void *mem, int size, FILE *stream );
+ptrdiff_t dpm_fread( void *mem, ptrdiff_t size, FILE *stream );
 void dpm_close(FILE* fp);
-int dpm_read( char *fname, void *readmem, int rlen, int seekofs );
-int dpm_exist( char *fname );
+ptrdiff_t dpm_read( char *fname, void *readmem, ptrdiff_t rlen, ptrdiff_t seekofs );
+ptrdiff_t dpm_exist( char *fname );
 void dpm_getinf( char *inf );
 int dpm_filecopy( char *fname, char *sname );
 int dpm_filebase( char *fname );

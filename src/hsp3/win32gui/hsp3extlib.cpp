@@ -223,6 +223,7 @@ static int Hsp3ExtAddPlugin( void )
 	//		プラグインの登録
 	//
 	int i;
+	int typefunc_count = 0;
 	HSPHED *hed;
 	char *ptr;
 	char *libname;
@@ -250,9 +251,14 @@ static int Hsp3ExtAddPlugin( void )
 
 		libname = strp(hpi->libname);
 		funcname = strp(hpi->funcname);
-		info = code_gettypeinfo(-1);
-
 		if ( hpi->flag == HPIDAT_FLAG_TYPEFUNC ) {
+			int plugin_type = hpi->option;
+			if ( plugin_type < HSP3_TYPE_PLUGIN ) {
+				plugin_type = HSP3_TYPE_PLUGIN + typefunc_count;
+			}
+			info = code_gettypeinfo( plugin_type );
+			typefunc_count++;
+
 		 	hd = DllManager().load_library( libname );
 			if ( hd == NULL ) {
 #ifdef HSPUTF8
@@ -656,6 +662,9 @@ static int code_expand_next( char *prmbuf, const STRUCTDAT *st, int index )
 		switch( mpval->flag ) {
 		case HSPVAR_FLAG_INT:
 			*(UINT_PTR *)out = (UINT_PTR)(*(int *)(mpval->pt));
+			break;
+		case HSPVAR_FLAG_INT64:
+			*(UINT_PTR *)out = (UINT_PTR)(*(int64_t *)(mpval->pt));
 			break;
 		case HSPVAR_FLAG_STR:
 			*(void ** )out = localbuf = prepare_localstr( mpval->pt, prm->mptype == MPTYPE_FLEXWPTR );

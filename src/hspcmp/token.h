@@ -9,6 +9,7 @@
 #include <string>
 #include <map>
 #include <memory>
+#include <cstdint>
 
 // token type
 #define TK_NONE 0
@@ -16,6 +17,7 @@
 #define TK_STRING 2
 #define TK_DNUM 3
 #define TK_NUM 4
+#define TK_INT64 5
 #define TK_CODE 6
 #define TK_LABEL 7
 #define TK_VOID 0x1000
@@ -165,7 +167,7 @@ public:
 	void SetErrorBuf( CMemBuf *buf );
 	void SetAHT( AHTMODEL *aht );
 	void SetAHTBuffer(CMemBuf* aht);
-	void SetLabelListBuffer(CMemBuf* buf, int mode, char* match, int line=0, char *filename=NULL);
+	void SetLabelListBuffer(CMemBuf* buf, int mode, char* match, int line=0, const char *filename=NULL);
 	char* GetLabelListHeader(int flag);
 
 	void ResetCompiler( void );
@@ -182,9 +184,9 @@ public:
 	void PreprocessCommentCheck( char *str );
 
 	int ExpandLine( CMemBuf *buf, CMemBuf *src, char *refname );
-	int ExpandFile( CMemBuf *buf, char *fname, char *refname );
+	int ExpandFile( CMemBuf *buf, const char *fname, const char *refname );
 	void FinishPreprocess( CMemBuf *buf );
-	void SetCommonPath( char *path );
+	void SetCommonPath( const char *path );
 	int SetAdditionMode( int mode );
 
 	void SetLook( char *buf );
@@ -212,8 +214,8 @@ public:
 
 	//		For Code Generate
 	//
-	int GenerateCode( char *fname, char *oname, int mode );
-	int GenerateCode( CMemBuf *srcbuf, char *oname, int mode );
+	int GenerateCode( const char *fname, const char *oname, int mode );
+	int GenerateCode( CMemBuf *srcbuf, const char *oname, int mode );
 
 	void PutCS( int type, int value, int exflg );
 	void PutCSSymbol( int label_id, int exflag );
@@ -241,15 +243,26 @@ public:
 	int PutStructEnd( char *name, int libindex, int otindex, int funcflag );
 	int PutStructEnd( int i, char *name, int libindex, int otindex, int funcflag );
 	int PutStructEndDll( char *name, int libindex, int subid, int otindex );
+	ppresult_t SetRuntime(char* runtime_name);
 
 	void CalcCG( int ex );
 
 	int GetHeaderOption( void ) { return hed_option; }
 	char *GetHeaderRuntimeName( void ) { return hed_runtime; }
-	void SetHeaderOption( int opt, char *name ) { hed_option=opt; strcpy( hed_runtime, name ); }
+	void SetHeaderOption(int opt) { hed_option = opt; }
+	void SetHeaderOption(int opt, char* name) {
+		hed_option = opt;
+		if (name == NULL) {
+			hed_runtime[0] = 0;
+		}
+		else {
+			strncpy(hed_runtime, name, sizeof(hed_runtime) - 1);
+			hed_runtime[sizeof(hed_runtime) - 1] = 0;
+		}
+	}
 	int GetCmpOption( void ) { return hed_cmpmode; }
 	void SetCmpOption( int cmpmode ) { hed_cmpmode = cmpmode; }
-	void SetUTF8Input( int utf8mode ) { pp_utf8 = utf8mode; }
+	void SetUTF8Input(int utf8mode) { pp_utf8 = utf8mode; }
 
 	void GenerateLabelList(int mode, char* match);
 	char* GetLabelListLineModule(void);
@@ -296,7 +309,8 @@ private:
 	ppresult_t PP_Ahtout( void );
 	ppresult_t PP_Ahtmes( void );
 	ppresult_t PP_BootOpt(void);
-	ppresult_t PP_VarFix( char *word );
+	ppresult_t PP_VarFix(char* word);
+	ppresult_t PP_Notice( void );
 
 	void SetModuleName( char *name );
 	char *GetModuleName( void );
@@ -355,7 +369,7 @@ private:
 	void GenerateCodePP_comfunc( void );
 	void GenerateCodePP_defvars( int fixedvalue );
 
-	void GenerateLabelTag(char* name, int flag, int type, char* fname, int line);
+	void GenerateLabelTag(char* name, int flag, int type, const char* fname, int line);
 	void GenerateLabelListAndTag(int labelid, int flag = 0);
 	void GenerateLabelListAndTag(char* name, int flag = 0);
 	void GenerateLabelListAndTagRef(int labelid, int flag = 0);
@@ -400,13 +414,15 @@ private:
 	bool CG_optInfo() const { return (hed_cmpmode & CMPMODE_OPTINFO) != 0; }
 	void CG_MesLabelDefinition(int label_id);
 
-	int	SaveStringMap(char* fname);
+	int	SaveStringMap(const char* fname);
 
 	//	UTF-8 service
 	char* to_hsp_string_literal(const char* src, bool filename=false);
 	int atoi_allow_overflow(const char* s);
+	int64_t strtoull_as_int64(const char* s, int base);
 	int ConvSJis2Utf8(char* pSource, char* pDist, int buffersize);
 	int ConvUtf82SJis(char* pSource, char* pDist, int buffersize);
+	int IsUTF8Text(char* pSource);
 
 	//		Data
 	//
@@ -420,8 +436,8 @@ private:
 	CMemBuf *labbuf;
 	CStrNote *note;
 	AHTMODEL *ahtmodel;				// AHT process data
-	char common_path[HSP_MAX_PATH];	// common path
-	char search_path[HSP_MAX_PATH];	// search path
+	std::string common_path;	// common path
+	std::string search_path;	// search path
 
 	int line;
 	int val;
@@ -430,6 +446,7 @@ private:
 	char *lasttoken;				// last token point
 	float val_f;
 	double val_d;
+	int64_t val64;
 	double fpbit;
 	unsigned char *wp;
 	unsigned char s2[4096];
@@ -490,7 +507,7 @@ private:
 	char **cg_labout_header;
 	char cg_labout_modname[MODNAME_MAX + 2];	// Module Name Prefix
 	int cg_labout_caseflag;
-	char cg_labout_orgfile[HSP_MAX_PATH];
+	std::string cg_labout_orgfile;
 
 	int	replev;
 	int repend[CG_REPLEV_MAX];
@@ -536,12 +553,12 @@ private:
 	//		for Error
 	//
 	int pp_orgline;
-	char pp_orgfile[HSP_MAX_PATH];
-	char pp_orgfilefull[HSP_MAX_PATH];
+	std::string pp_orgfile;
+	std::string pp_orgfilefull;
 	int cg_errline;
 	int cg_orgline;
-	char cg_orgfile[HSP_MAX_PATH];
-	char cg_orgfilefull[HSP_MAX_PATH];
+	std::string cg_orgfile;
+	std::string cg_orgfilefull;
 
 	//		for SCNV
 	//

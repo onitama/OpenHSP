@@ -14,8 +14,10 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <string.h>
+#include <string>
 #include <objbase.h>
 #include <commctrl.h>
+#include <tchar.h>
 
 //#define GP_USE_MEM_LEAK_DETECTION			// Memory Leak Check
 
@@ -25,6 +27,7 @@
 
 #include "hsp3dish.h"
 #include "../../hsp3/hsp3config.h"
+#include "../../hsp3/hsp3pathio.h"
 #include "../../hsp3/strbuf.h"
 #include "../../hsp3/hsp3.h"
 #include "../hsp3gr.h"
@@ -164,7 +167,7 @@ static void	MTouchInit( HWND hwnd )
 	sysmet = GetSystemMetrics( SM_DIGITIZER );
 	if (( sysmet & NID_READY ) == 0 ) return;
 	if (( sysmet & NID_MULTI_INPUT ) == 0 ) return;
-	h_user32 = GetModuleHandle("USER32.DLL");
+	h_user32 = GetModuleHandle(_T("USER32.DLL"));
 	if ( h_user32 ) {
 		i_RegisterTouchWindow = (bool (WINAPI *)( HWND, int )) GetProcAddress(h_user32, "RegisterTouchWindow" ); 
 		i_CloseTouchInputHandle =(bool (WINAPI *)( HANDLE )) GetProcAddress(h_user32, "CloseTouchInputHandle" ); 
@@ -238,8 +241,8 @@ LRESULT CALLBACK WndProc( HWND hwnd, UINT uMessage, WPARAM wParam, LPARAM lParam
 #ifdef HSPERR_HANDLE
 		try {
 #endif
-			int retval;
-			if (code_checkirq((int)GetWindowLongPtr(hwnd, GWLP_USERDATA), (int)uMessage, (int)wParam, (int)lParam)) {
+			HSPPTRINT retval;
+			if (code_checkirq((int)GetWindowLongPtr(hwnd, GWLP_USERDATA), (int)uMessage, (HSPPTRINT)wParam, (HSPPTRINT)lParam)) {
 				if (code_irqresult(&retval)) return retval;
 			}
 #ifdef HSPERR_HANDLE
@@ -349,7 +352,7 @@ LRESULT CALLBACK WndProc( HWND hwnd, UINT uMessage, WPARAM wParam, LPARAM lParam
 #ifdef HSPERR_HANDLE
 			try {
 #endif
-				code_sendirq(HSPIRQ_ONCLICK, (int)uMessage - (int)WM_LBUTTONDOWN, (int)wParam, (int)lParam);
+				code_sendirq(HSPIRQ_ONCLICK, (int)uMessage - (int)WM_LBUTTONDOWN, (HSPPTRINT)wParam, (HSPPTRINT)lParam);
 #ifdef HSPERR_HANDLE
 			}
 			catch (HSPERROR code) {						// HSPエラー例外処理
@@ -546,9 +549,9 @@ LRESULT CALLBACK WndProc( HWND hwnd, UINT uMessage, WPARAM wParam, LPARAM lParam
 static void hsp3dish_initwindow(HINSTANCE hInstance, int sx, int sy, int xx, int yy, int style, int hidesw)
 {
 #ifdef HSPDEBUG
-	char* windowtitle = "HSPDish ver" hspver;
+	TCHAR* windowtitle = _T("HSPDish ver" hspver);
 #else
-	char* windowtitle = NULL;
+	TCHAR* windowtitle = NULL;
 #endif
 
 #if 0
@@ -596,7 +599,7 @@ static void hsp3dish_initwindow(HINSTANCE hInstance, int sx, int sy, int xx, int
 
 
 	// Create the render window
-	m_hWnd = CreateWindowEx(exstyle, "HSP3DishWindow", windowtitle, m_dwWindowStyle,
+	m_hWnd = CreateWindowEx(exstyle, _T("HSP3DishWindow"), windowtitle, m_dwWindowStyle,
 
 								(xx != -1 ? xx : CW_USEDEFAULT),
 								(yy != -1 ? yy : CW_USEDEFAULT),
@@ -621,7 +624,8 @@ static void hsp3dish_initwindow(HINSTANCE hInstance, int sx, int sy, int xx, int
 
 void hsp3dish_dialog( char *mes )
 {
-	MessageBox( NULL, mes, "Error",MB_ICONEXCLAMATION | MB_OK );
+	HspToApiStr mesw{ mes };
+	MessageBox( NULL, mesw, _T("Error"),MB_ICONEXCLAMATION | MB_OK );
 }
 
 
@@ -674,34 +678,38 @@ void hsp3dish_drawoff( void )
 }
 
 
-int hsp3dish_debugopen( void )
+int hsp3dish_debugopen(void)
 {
 	//		デバッグウインドゥ表示
 	//
 #ifdef HSPDEBUG
-	if ( h_dbgwin != NULL ) return 0;
+	if (h_dbgwin != NULL) return 0;
 #ifdef HSP64
-	h_dbgwin = LoadLibrary( "hsp3debug_64.dll" );
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE "_64.dll"));
 #else
-	h_dbgwin = LoadLibrary("hsp3debug.dll");
+#ifndef HSPUTF8
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE ".dll"));
+#else
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE) TEXT("_u8.dll"));
 #endif
-	if ( h_dbgwin != NULL ) {
+#endif
+	if (h_dbgwin != NULL) {
 #ifdef HSP64
-		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "debugini");
-		dbgnotice = (HSP3DBGFUNC)GetProcAddress( h_dbgwin, "debug_notice" );
+		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, HSP3DEBUG_INIT);
+		dbgnotice = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, HSP3DEBUG_NOTICE);
 #else
-		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_debugini@16");
-		dbgnotice = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_debug_notice@16");
+		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_" HSP3DEBUG_INIT "@16");
+		dbgnotice = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_" HSP3DEBUG_NOTICE "@16");
 #endif
 		if ((dbgwin == NULL) || (dbgnotice == NULL)) h_dbgwin = NULL;
 	}
-	if ( h_dbgwin == NULL ) {
-		hsp3dish_dialog( "No debug module." );
+	if (h_dbgwin == NULL) {
+		hsp3dish_dialog("No debug module.");
 		return -1;
 	}
 	dbginfo->get_value = hsp3dish_debug;
-	dbgwin( dbginfo, 0, 0, 0 );
-	dbgwnd = (HWND)( dbginfo->dbgwin );
+	dbgwin(dbginfo, 0, 0, 0);
+	dbgwnd = (HWND)(dbginfo->dbgwin);
 #endif
 	return 0;
 }
@@ -751,9 +759,9 @@ static void hsp3dish_setdevinfo(HSP3DEVINFO *devinfo)
 	//		Initalize DEVINFO
 	mem_devinfo = devinfo;
 #ifdef GP_USE_ANGLE
-	devinfo->devname = "win32dx9";
+	devinfo->devname = "win64dx9";
 #else
-	devinfo->devname = "win32opengl";
+	devinfo->devname = "win64opengl";
 #endif
 	devinfo->error = "";
 	devinfo->devprm = hsp3dish_devprm;
@@ -976,7 +984,7 @@ void hsp3dish_msgfunc( HSPCTX *hspctx )
 			hsp3excmd_rebuild_window();
 			HSP3DEVINFO *devinfo = hsp3extcmd_getdevinfo();
 			hsp3dish_setdevinfo(devinfo);
-			hsp3extcmd_sysvars((int)m_hInstance, (int)m_hWnd, 0);
+			hsp3extcmd_sysvars((HSPPTRINT)m_hInstance, (HSPPTRINT)m_hWnd, 0);
 			DestroyWindow(bak_hwnd);
 
 			MsgWaitForMultipleObjects(0, NULL, FALSE, 10, QS_ALLINPUT);
@@ -997,15 +1005,14 @@ static void hsp3dish_savelog( void )
 	//		ログをファイルに出力する
 	//
 	if (game != NULL) {
-		char fname[_MAX_PATH + 1];
 		const char *logs;
 #ifdef GP_USE_MEM_LEAK_DETECTION
 		printMemoryLeaks();
 #endif
 		logs = gplog.c_str();
-		GetModuleFileName(NULL, fname, _MAX_PATH);
-		getpath(fname, fname, 32);
-		changedir(fname);
+		std::string module_directory;
+		if (hsp_path_get_module_directory(module_directory) != 0 ||
+			changedir(module_directory.data()) != 0) return;
 		hsp3_binsave("hsp3gp.log", (void *)logs, (int)strlen(logs), -1);
 	}
 }
@@ -1038,14 +1045,13 @@ int hsp3dish_setwindow(int bootprm, int wx, int wy)
 	return 0;
 }
 
-int hsp3dish_init(HINSTANCE hInstance, char *startfile, HWND hParent)
+int hsp3dish_init(HINSTANCE hInstance, const char *startfile, HWND hParent)
 {
 	//		HSP3Dishシステム関連の初期化
 	//
 	int orgexe, mode;
-	char fname[_MAX_PATH + 1];
+#if defined(HSPDEBUG) && !defined(HSPUTF8)
 	char *ss;
-#ifdef HSPDEBUG
 	int i;
 #endif
 
@@ -1069,18 +1075,28 @@ int hsp3dish_init(HINSTANCE hInstance, char *startfile, HWND hParent)
 	h_dbgwin = NULL;
 	dbgwnd = NULL;
 
-	ss = strsp_cmds(startfile);
-	i = (int)(ss - startfile);
-	ss = startfile;
-	if (ss[i - 1] == 32) i--;
-	if (*ss == 0x22) {
-		ss++; i -= 2;
+#ifdef HSPUTF8
+	if (startfile != NULL) {
+		hsp->SetFileName(startfile);
 	}
-	if (i > 0) {
-		strncpy(fname, ss, i);
-		fname[i] = 0;
-		hsp->SetFileName(fname);
+#else
+	if (startfile != NULL) {
+		ss = strsp_cmds(const_cast<char *>(startfile));
+		i = (int)(ss - startfile);
+		ss = const_cast<char *>(startfile);
+		if (i > 0 && ss[i - 1] == 32) i--;
+		if (*ss == 0x22) {
+			ss++;
+			i = i >= 2 ? i - 2 : 0;
+		}
+		if (i > 0) {
+			char fname2[_MAX_PATH + 1];
+			strncpy(fname2, ss, i);
+			fname2[i] = 0;
+			hsp->SetFileName(fname2);
+		}
 	}
+#endif
 #else
 	if (startfile != NULL) {
 		hsp->SetFileName(startfile);
@@ -1119,9 +1135,9 @@ int hsp3dish_init(HINSTANCE hInstance, char *startfile, HWND hParent)
 	//
 #ifndef HSPDEBUG
 	if ((hsp_wd & 2) == 0) {
-		GetModuleFileName(NULL, fname, _MAX_PATH);
-		getpath(fname, fname, 32);
-		changedir(fname);
+		std::string module_directory;
+		if (hsp_path_get_module_directory(module_directory) != 0 ||
+			changedir(module_directory.data()) != 0) return 1;
 	}
 #endif
 
@@ -1145,6 +1161,20 @@ int hsp3dish_init(HINSTANCE hInstance, char *startfile, HWND hParent)
 	}
 
 	ctx = &hsp->hspctx;
+
+#ifdef HSPUTF8
+	{
+		//		コマンドライン関連
+		LPTSTR cl;
+		cl = GetCommandLine();
+		cl = strsp_cmdsW(cl);
+#ifdef HSPDEBUG
+		cl = strsp_cmdsW(cl);
+#endif
+		sbStrCopy(&ctx->cmdline, (char*)cl);					// コマンドラインパラメーターを保存
+	}
+#endif
+
 	return 0;
 }
 
@@ -1174,7 +1204,7 @@ int hsp3dish_reset(void)
 	wndClass.hCursor = LoadCursor(NULL, IDC_ARROW);
 	wndClass.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);  // No brush - we are going to paint our own background
 	wndClass.lpszMenuName = NULL;  // No default menu
-	wndClass.lpszClassName = "HSP3DishWindow";
+	wndClass.lpszClassName = _T("HSP3DishWindow");
 
 	if (!::RegisterClassEx(&wndClass))
 	{
@@ -1246,7 +1276,7 @@ int hsp3dish_reset(void)
 	HSP3DEVINFO *devinfo;
 	devinfo = hsp3extcmd_getdevinfo();
 	hsp3dish_setdevinfo( devinfo );
-	hsp3extcmd_sysvars((int)m_hInstance, (int)m_hWnd, 0);
+	hsp3extcmd_sysvars((HSPPTRINT)m_hInstance, (HSPPTRINT)m_hWnd, 0);
 
 	game->resetScreen();
 	gameplay::Logger::log(gameplay::Logger::LEVEL_INFO, "HGIMG4 %s initalized : %s\n", hspver, devinfo->devname);
@@ -1413,6 +1443,3 @@ int hsp3dish_exec( void )
 	endcode = ctx->endcode;
 	return endcode;
 }
-
-
-

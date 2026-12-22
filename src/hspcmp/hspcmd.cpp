@@ -298,6 +298,9 @@ char 	s_rec[1]= "", *hsp_prestr[] =
 	"$18a 13 powf",						// (3.3)
 	"$18b 13 geteasef",					// (3.4)
 
+	// 3.8 function
+	"$200 13 int64",					// (3.8)
+
 	//	3.0 external sysvar,function
 
 	"$000 10 mousex",
@@ -365,7 +368,8 @@ char 	*hsp_prepp[] =
 	"$000 0 #ahtmes",
 	"$000 0 #packdir",
 	"$000 0 #epackdir",
+	"$000 0 #varint64",					// (3.8)
+	"$000 0 #notice",
 
 	"*"
 };
-

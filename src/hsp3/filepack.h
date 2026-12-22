@@ -23,7 +23,7 @@
 #define HFPOBJ_FLAG_EXE 8		// EXEファイル埋め込み
 #define HFPOBJ_FLAG_HSP36 16	// HSP3.6までの形式(階層なし)
 
-#define HFPSIZE uint64_t
+#define HFPSIZE int64_t
 
 #define HFP_FILEBASE_NORMAL 0
 #define HFP_FILEBASE_PACKEXE 1
@@ -63,8 +63,8 @@ typedef struct HFPHED
 
 typedef struct MEMFILE {
 	char* pt;				// target ptr
-	int		cur;				// current ptr
-	int		size;				// size
+	HFPSIZE		cur;				// current ptr
+	HFPSIZE		size;				// size
 } MEMFILE;
 
 class HSP3Crypt;
@@ -85,32 +85,32 @@ public:
 	void DeleteSlot(int slot = 0);
 	int GetEmptySlot(void);
 
-	int LoadPackFile(char* name, int encode = 0, int dpmoffset = 0, int slot = 0);
+	int LoadPackFile(const char* name, int encode = 0, HFPSIZE dpmoffset = 0, int slot = 0);
 	void PrintFiles(void);
-	int GetFileSize( char *name );
-	int GetCurrentDPMOffset(void);
+	HFPSIZE GetFileSize( const char *name );
+	HFPSIZE GetCurrentDPMOffset(void);
 	void SetCurrentSlot(int slot) { curnum = slot; };
 
 	//	File Service
 	//
-	FILE* pack_fopen(char* name, int offset=0);
+	FILE* pack_fopen(char* name, HFPSIZE offset=0);
 	void pack_fclose(FILE* ptr);
 	int pack_fgetc(FILE* ptr);
-	int pack_flength(char* name);
-	int pack_fread(FILE* ptr, void* mem, int size);
-	int pack_fread(char* name, void* mem, int size, int seekofs);
+	HFPSIZE pack_flength(char* name);
+	HFPSIZE pack_fread(FILE* ptr, void* mem, HFPSIZE size);
+	HFPSIZE pack_fread(char* name, void* mem, HFPSIZE size, HFPSIZE seekofs);
 	int pack_fbase(char* name);
 
 	void pack_memenable(bool sw);
-	void pack_memfile(void *mem, int size);
+	void pack_memfile(void *mem, HFPSIZE size);
 	void pack_getinfstr(char* mem);
 
 	//	For Save Process
 	//
-	int SavePackFile( char *fname, char *packname, int encode=0, int opt_encode=0 );
-	int ExtractFile( char *fname, char *savename=NULL, int encode=0 );
-	int ExtractFile(HFPHED* hed, char* name, char* savename = NULL, int encode = 0 );
-	int MakeEXEFile(int mode, char* hspexe, char *basename, int deckey=0, int opt1=640, int opt2=480, int opt3=0);
+	int SavePackFile( const char *fname, const char *packname, int encode=0, int opt_encode=0 );
+	int ExtractFile( const char *fname, char *savename=NULL, int encode=0 );
+	int ExtractFile(HFPHED* hed, const char* name, char* savename = NULL, int encode = 0 );
+	int MakeEXEFile(int mode, const char* hspexe, const char *basename, int deckey=0, int opt1=640, int opt2=480, int opt3=0);
 
 	//	For Info
 	//
@@ -120,13 +120,13 @@ public:
 	HSP3Crypt *GetCurrentCryptManager(void);
 	HFPHED *GetPackHeader( int slot );
 	char *GetPackName( HFPHED *hed );
-	int GetFileNum( HFPHED *hed );
+	int GetFileNum( const HFPHED *hed );
 	HFPOBJ *GetFileObject( HFPHED *hed, int id );
-	HFPOBJ *SearchFileObject( HFPHED *hed, char *name );
-	HFPOBJ *SearchFileObject(char* name);
+	HFPOBJ *SearchFileObject( HFPHED *hed, const char *name );
+	HFPOBJ *SearchFileObject(const char* name);
 	void SetErrorBuffer(CMemBuf *err);
 
-	void Print(char* mes);
+	void Print(const char* mes);
 	char *GetString(HFPHED *hed, int ptr);
 	char* GetFileName(HFPOBJ* obj);
 	char* GetFolderName(HFPOBJ* obj);
@@ -142,7 +142,7 @@ private:
 	CMemBuf *wrtstr;
 	CMemBuf* errbuf;
 
-	MEMFILE memfile = { NULL, 0, -1 };
+	MEMFILE memfile = { NULL, 0, (HFPSIZE) - 1};
 	bool memfile_enable;
 	bool memfile_active;
 
@@ -151,22 +151,22 @@ private:
 	HFPSIZE wrtpos;
 
 	int exedpm_slot;
-	int exedpm_offset;
+	HFPSIZE exedpm_offset;
 	int filebase;
 	int fopen_crypt;
 
 	//	Internal Use
 	//
 	void PrepareRead(int slot = 0, int encode = 0);
-	int CopyFileToDPM( FILE *ff, char *filename, HFPSIZE size, int encode );
+	int CopyFileToDPM( FILE *ff, const char *filename, HFPSIZE size, int encode );
 	void PrepareWrite(int slot = 0, int encode = 0);
-	int RegisterFromPacklist(char* name, int crypt = 1);
-	int RegisterFile(char* name, int crypt = 0, int orig = 0);
+	int RegisterFromPacklist(const char* name, int crypt = 1);
+	HSPPTRINT RegisterFile(const char* name, int crypt = 0, int orig = 0);
 
 	//	Utility
 	//
 	void StrCase(char* str);
-	void StrSplit(char* target, char* fpath, char* filename);
+	void StrSplit(const char* target, char* fpath, char* filename);
 
 };
 
@@ -185,16 +185,16 @@ public:
 	size_t read(void* readmem, size_t size, size_t count);
 	char* readLine(char* str, int num);
 	bool rewind(void);
-	bool seek(int offset, int origin);
-	int position(void);
+	bool seek(size_t offset, int origin);
+	size_t position(void);
 	bool eof(void);
 	size_t length(void);
 
 private:
 	int filebase;
-	int cur;
-	int size;
-	int baseoffset;
+	size_t cur;
+	size_t size;
+	size_t baseoffset;
 	int fopen_crypt;
 	bool endflag;
 	FILE* _file;

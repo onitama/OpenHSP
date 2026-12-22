@@ -6,9 +6,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <array>
 #include <time.h>
 #include <math.h>
 #include <string.h>
+#include <vector>
 
 #include "../../hsp3/hsp3config.h"
 
@@ -19,6 +21,8 @@
 #ifdef HSPWIN
 #define STRICT
 #include <windows.h>
+#include <tchar.h>
+#include <usp10.h>  // Uniscribe API (サロゲートペア対応)
 #endif
 
 #ifdef HSPNDK
@@ -58,6 +62,7 @@
 #define USE_JAVA_FONT
 #define FONT_TEX_SX 512
 #define FONT_TEX_SY 128
+#define FONT_PADDING 1
 #endif
 
 #if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
@@ -133,6 +138,16 @@ static		char *def_zspace = "　";
 static		int fontsystem_size;
 static		int fontsystem_style;
 
+// Uniscribe API用グローバル変数
+static		SCRIPT_CACHE g_script_cache = NULL;
+
+// フォントフォールバック用グローバル変数
+static		HFONT hFontFallback1 = NULL;  // 第1代替フォント
+static		HFONT hFontFallback2 = NULL;  // 第2代替フォント
+
+#pragma comment(lib, "usp10.lib")
+
+
 void hgio_fontsystem_win32_init(HWND wnd)
 {
 	master_wnd = wnd;
@@ -141,9 +156,19 @@ void hgio_fontsystem_win32_init(HWND wnd)
 
 long hgio_fontsystem_getcode(unsigned char* pt)
 {
-	//		文字コードを返す(SJIS)
 	unsigned char a1 = *pt;
-
+#ifdef HSPUTF8
+	//		文字コードを返す(UTF-8 -> Unicode codepoint)
+	if (a1 & 0x80) {
+		if ((a1 & 0xf8) == 0xf0)
+			return ((long)(a1 & 0x07) << 18) | ((long)(pt[1] & 0x3f) << 12) | ((long)(pt[2] & 0x3f) << 6) | (pt[3] & 0x3f);
+		if ((a1 & 0xf0) == 0xe0)
+			return ((long)(a1 & 0x0f) << 12) | ((long)(pt[1] & 0x3f) << 6) | (pt[2] & 0x3f);
+		if ((a1 & 0xe0) == 0xc0)
+			return ((long)(a1 & 0x1f) << 6) | (pt[1] & 0x3f);
+	}
+#else
+	//		文字コードを返す(SJIS)
 	//		全角チェック
 	if (a1 >= 129) {					// 全角文字チェック
 		if ((a1 <= 159) || (a1 >= 224)) {
@@ -151,7 +176,52 @@ long hgio_fontsystem_getcode(unsigned char* pt)
 			return (i << 8) + (long)pt[1];
 		}
 	}
+#endif
 	return (long)a1;
+}
+
+void hgio_fontsystem_init_uniscribe(void)
+{
+	//		Uniscribe 初期化 (キャッシュ + 代替フォント作成)
+	//		htexdc は既にフォント選択済み
+	//
+	g_script_cache = NULL;
+
+	// 代替フォント作成 (フォント非対応文字用)
+	if (hFontFallback1 == NULL) {
+		hFontFallback1 = CreateFont(
+			fontsystem_size, 0, 0, 0, FW_REGULAR, 0, 0, 0,
+			DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+			PROOF_QUALITY, DEFAULT_PITCH | FF_MODERN,
+			_T("Arial Unicode MS")
+		);
+	}
+	if (hFontFallback2 == NULL) {
+		hFontFallback2 = CreateFont(
+			fontsystem_size, 0, 0, 0, FW_REGULAR, 0, 0, 0,
+			DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+			PROOF_QUALITY, DEFAULT_PITCH | FF_MODERN,
+			_T("Segoe UI Symbol")
+		);
+	}
+}
+
+void hgio_fontsystem_term_uniscribe(void)
+{
+	//		Uniscribe 解放 (キャッシュ + 代替フォント解放)
+	//
+	if (g_script_cache != NULL) {
+		ScriptFreeCache(&g_script_cache);
+		g_script_cache = NULL;
+	}
+	if (hFontFallback1 != NULL) {
+		DeleteObject(hFontFallback1);
+		hFontFallback1 = NULL;
+	}
+	if (hFontFallback2 != NULL) {
+		DeleteObject(hFontFallback2);
+		hFontFallback2 = NULL;
+	}
 }
 
 void hgio_fontsystem_term(void)
@@ -159,6 +229,9 @@ void hgio_fontsystem_term(void)
 	//		フォントレンダリング解放
 	//
 	if (htexfont == NULL) return;
+
+	// Uniscribe 解放
+	hgio_fontsystem_term_uniscribe();
 
 	SelectObject(htexdc, htexfont_old);
 	DeleteObject(htexfont);
@@ -182,6 +255,7 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 		if (style & 1) {
 			fw = FW_BOLD;
 		}
+		HspToApiStr fontnamew{ fontname };
 		htexfont = CreateFont(
 			size,						// フォント高さ
 			0,							// 文字幅
@@ -196,7 +270,7 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 			CLIP_DEFAULT_PRECIS,		// クリッピング精度
 			PROOF_QUALITY,				// 出力品質
 			DEFAULT_PITCH | FF_MODERN,	// ピッチとファミリー
-			fontname					// 書体名
+			fontnamew					// 書体名
 		);
 		fontsystem_size = size;
 		fontsystem_style = style;
@@ -205,6 +279,10 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 	if (htexfont == NULL) return;
 
 	htexfont_old = (HFONT)SelectObject(htexdc, htexfont);
+
+	// Uniscribe 初期化
+	hgio_fontsystem_init_uniscribe();
+
 	GetTextMetrics(htexdc, &tm);
 	fontsystem_sx = 0;
 	fontsystem_sy = tm.tmHeight;
@@ -212,7 +290,11 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 	long code = 0x20;
 	GetCharWidth(htexdc, code, code, &fontsystem_space);
 	code = hgio_fontsystem_getcode((unsigned char*)def_zspace);
+#ifdef HSPUTF8
+	GetCharWidthW(htexdc, (UINT)code, (UINT)code, &fontsystem_zspace);
+#else
 	GetCharWidth(htexdc, code, code, &fontsystem_zspace);
+#endif
 
 	if (tbl_init == false) {
 		for (int i = 0; i < 32; i++) {
@@ -226,9 +308,212 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 }
 
 
+
+int hgio_fontsystem_execsub_uniscribe(long code, unsigned char* buffer, int pitch, int offsetx)
+{
+	//		Uniscribe を使用したサロゲートペア対応グリフ取得
+	//
+	std::array<WCHAR, 3> text = {};
+	int textLen = 0;
+
+	//		サロゲートペア -> UTF-16 変換
+	if (code >= 0x10000) {
+		long adjusted = code - 0x10000;
+		text[0] = (WCHAR)(0xD800 + (adjusted >> 10));      // 高サロゲート
+		text[1] = (WCHAR)(0xDC00 + (adjusted & 0x3FF));    // 低サロゲート
+		textLen = 2;
+	} else {
+		text[0] = (WCHAR)(code & 0xFFFF);
+		textLen = 1;
+	}
+
+	if (buffer == NULL) {
+		//		幅のみ取得 (複数フォント試行)
+		std::array<HFONT, 3> fonts = { htexfont, hFontFallback1, hFontFallback2 };
+		HFONT currentFont = NULL;
+
+		std::array<SCRIPT_ITEM, 2> itemList = {};
+		int itemCount = 0;
+		HRESULT hr = ScriptItemize(text.data(), textLen, (int)itemList.size(), NULL, NULL, itemList.data(), &itemCount);
+		if (FAILED(hr) || itemCount == 0) return 0;
+
+		for (HFONT tryFont : fonts) {
+			if (tryFont == NULL) continue;
+
+			SelectObject(htexdc, tryFont);
+			ScriptFreeCache(&g_script_cache);  // フォント切り替え時はキャッシュリセット
+
+			std::array<WORD, 2> glyphs = {};
+			std::array<WORD, 2> logClust = {};
+			std::array<SCRIPT_VISATTR, 2> visAttr = {};
+			int glyphCount = 0;
+
+			hr = ScriptShape(htexdc, &g_script_cache, text.data(), textLen, (int)glyphs.size(),
+							&itemList[0].a, glyphs.data(), logClust.data(), visAttr.data(), &glyphCount);
+			if (FAILED(hr) || glyphCount == 0 || glyphs[0] == 0) continue;  // グリフ ID 0 も失敗と判定
+
+			std::array<int, 2> piAdvance = {};
+			std::array<GOFFSET, 2> pGoffset = {};
+			ABC abc;
+			hr = ScriptPlace(htexdc, &g_script_cache, glyphs.data(), glyphCount,
+							visAttr.data(), &itemList[0].a, piAdvance.data(), pGoffset.data(), &abc);
+			if (FAILED(hr)) continue;
+
+			// 成功したフォント・キャッシュを保存
+			currentFont = tryFont;
+			int totalWidth = 0;
+			for (int i = 0; i < glyphCount; i++) {
+				totalWidth += piAdvance[i];
+			}
+			// 元のフォントに戻す
+			SelectObject(htexdc, htexfont);
+			return totalWidth;
+		}
+
+		// すべてのフォントで失敗
+		SelectObject(htexdc, htexfont);
+		return 0;
+	}
+
+	//		グリフ取得・レンダリング (複数フォント試行)
+	std::array<HFONT, 3> fonts = { htexfont, hFontFallback1, hFontFallback2 };
+	std::array<SCRIPT_ITEM, 2> itemList = {};
+	int itemCount = 0;
+	HRESULT hr = ScriptItemize(text.data(), textLen, (int)itemList.size(), NULL, NULL, itemList.data(), &itemCount);
+	if (FAILED(hr) || itemCount == 0) return 0;
+
+	std::array<WORD, 10> glyphs = {};
+	std::array<WORD, 2> logClust = {};
+	std::array<SCRIPT_VISATTR, 10> visAttr = {};
+	int glyphCount = 0;
+	HFONT successFont = NULL;
+
+	// 複数フォントで試行
+	for (HFONT tryFont : fonts) {
+		if (tryFont == NULL) continue;
+
+		SelectObject(htexdc, tryFont);
+		ScriptFreeCache(&g_script_cache);  // フォント切り替え時はキャッシュリセット
+
+		hr = ScriptShape(htexdc, &g_script_cache, text.data(), textLen, (int)glyphs.size(),
+						&itemList[0].a, glyphs.data(), logClust.data(), visAttr.data(), &glyphCount);
+		if (FAILED(hr) || glyphCount == 0 || glyphs[0] == 0) continue;  // グリフ ID 0 も失敗
+
+		// グリフが見つかった
+		successFont = tryFont;
+		break;
+	}
+
+	if (successFont == NULL) {
+		SelectObject(htexdc, htexfont);
+		return 0;
+	}
+
+	// メトリクス取得（見つかったフォント使用）
+	std::vector<int> piAdvance(glyphCount);
+	std::vector<GOFFSET> pGoffset(glyphCount);
+	std::vector<ABC> abcs(glyphCount);
+
+	hr = ScriptPlace(htexdc, &g_script_cache, glyphs.data(), glyphCount,
+					visAttr.data(), &itemList[0].a, piAdvance.data(), pGoffset.data(), abcs.data());
+	if (FAILED(hr)) {
+		SelectObject(htexdc, htexfont);
+		return 0;
+	}
+
+	//		グリフビットマップ取得・レンダリング
+	MAT2 mat;
+	ZeroMemory(&mat, sizeof(mat));
+	mat.eM11.value = 1; mat.eM11.fract = 0;
+	mat.eM22.value = 1; mat.eM22.fract = 0;
+
+	int totalWidth = 0;
+
+	for (int i = 0; i < glyphCount; i++) {
+		WORD glyphID = glyphs[i];
+		GLYPHMETRICS gm;
+		ZeroMemory(&gm, sizeof(gm));
+
+		UINT glyphFormat = (fontsystem_style & 16) ? GGO_GRAY4_BITMAP : GGO_BITMAP;
+		DWORD size = GetGlyphOutlineW(htexdc, glyphID,
+									  glyphFormat | GGO_GLYPH_INDEX, &gm, 0, NULL, &mat);
+
+		if (size == GDI_ERROR || size == 0) {
+			totalWidth += piAdvance[i];
+			continue;
+		}
+
+		// グリフ取得（successFont で）
+		BYTE lpFont[0x10000];
+		GetGlyphOutlineW(htexdc, glyphID,
+						glyphFormat | GGO_GLYPH_INDEX, &gm, size, lpFont, &mat);
+
+		//		レンダリング処理
+		int width = (int)gm.gmBlackBoxX;
+		int height = (int)gm.gmBlackBoxY;
+		int px = piAdvance[i];
+
+		if ((width > 1) || (height > 1)) {
+			LPDWORD p1 = (LPDWORD)buffer;
+			LPBYTE p2 = lpFont;
+			int ybase = tm.tmAscent - gm.gmptGlyphOrigin.y;
+
+			p1 += (offsetx + totalWidth + gm.gmptGlyphOrigin.x) + (ybase * pitch);
+
+			DWORD fontPitch = (size / gm.gmBlackBoxY) & ~0x03;
+
+			if (fontsystem_style & 16) {
+				//		4bit グレースケール
+				for (int y = 0; y < height; y++) {
+					for (int x = 0; x < width; x++) {
+						DWORD aval = p2[x];
+						if (aval > 15) aval = 15;
+						DWORD alpha = (aval << 28) + 0xffffff;
+
+						if (fontsystem_style & 2) {
+							p1[x] |= alpha;
+						} else {
+							p1[x] = alpha;
+						}
+					}
+					p1 += pitch;
+					p2 += fontPitch;
+				}
+			} else {
+				//		1bit モノクロ
+				for (int y = 0; y < height; y++) {
+					LPBYTE pp = p2;
+					int bmask = 0x80;
+					for (int x = 0; x < width; x++) {
+						if (bmask == 0) { bmask = 0x80; pp++; }
+						if (*pp & bmask) p1[x] = 0xffffffff;
+						bmask >>= 1;
+					}
+					p1 += pitch;
+					p2 += fontPitch;
+				}
+			}
+		}
+
+		totalWidth += px;
+	}
+
+	// 元のフォントに戻す
+	SelectObject(htexdc, htexfont);
+	return totalWidth;
+}
+
+
 int hgio_fontsystem_execsub(long code, unsigned char* buffer, int pitch, int offsetx)
 {
 	//		フォントバッファ取得
+	//		サロゲートペア (U+10000以上) は Uniscribe で処理
+	//
+	if (code >= 0x10000) {
+		return hgio_fontsystem_execsub_uniscribe(code, buffer, pitch, offsetx);
+	}
+
+	//		以下は BMP 文字 (U+0000-U+FFFF) の処理
 	MAT2 mat;
 	DWORD Size;
 	GLYPHMETRICS gm;
@@ -238,7 +523,11 @@ int hgio_fontsystem_execsub(long code, unsigned char* buffer, int pitch, int off
 	//	int tmpy;
 
 	if (buffer == NULL) {
+#ifdef HSPUTF8
+		GetCharWidthW(htexdc, (UINT)code, (UINT)code, &width);
+#else
 		GetCharWidth(htexdc, code, code, &width);
+#endif
 		return width;
 	}
 	if (fontsystem_sx <= 0) return 0;
@@ -251,18 +540,31 @@ int hgio_fontsystem_execsub(long code, unsigned char* buffer, int pitch, int off
 	mat.eM11 = *((FIXED*)&m11);	mat.eM12 = *((FIXED*)&m12);
 	mat.eM21 = *((FIXED*)&m21);	mat.eM22 = *((FIXED*)&m22);
 
-
 	if (fontsystem_style & 16) {
+#ifdef HSPUTF8
+		// バッファサイズ受信
+		Size = GetGlyphOutlineW(htexdc, (UINT)code, GGO_GRAY4_BITMAP, pgm, 0, NULL, &mat);
+		// バッファ取得
+		GetGlyphOutlineW(htexdc, (UINT)code, GGO_GRAY4_BITMAP, pgm, Size, lpFont, &mat);
+#else
 		// バッファサイズ受信
 		Size = GetGlyphOutline(htexdc, code, GGO_GRAY4_BITMAP, pgm, 0, NULL, &mat);
 		// バッファ取得
 		GetGlyphOutline(htexdc, code, GGO_GRAY4_BITMAP, pgm, Size, lpFont, &mat);
+#endif
 	}
 	else {
+#ifdef HSPUTF8
+		// バッファサイズ受信
+		Size = GetGlyphOutlineW(htexdc, (UINT)code, GGO_BITMAP, pgm, 0, NULL, &mat);
+		// バッファ取得
+		GetGlyphOutlineW(htexdc, (UINT)code, GGO_BITMAP, pgm, Size, lpFont, &mat);
+#else
 		// バッファサイズ受信
 		Size = GetGlyphOutline(htexdc, code, GGO_BITMAP, pgm, 0, NULL, &mat);
 		// バッファ取得
 		GetGlyphOutline(htexdc, code, GGO_BITMAP, pgm, Size, lpFont, &mat);
+#endif
 	}
 
 	// フォントピッチ
@@ -343,6 +645,37 @@ int hgio_fontsystem_exec(char* msg, unsigned char* buffer, int pitch, int* out_s
 	unsigned char *p = (unsigned char*)msg;
 	unsigned char a1;
 
+#ifdef HSPUTF8
+	while (1) {
+		a1 = *p;
+		if (a1 == 0) break;
+		if (a1 < 32) { p++; continue; }
+
+		//		UTF-8バイト数を判定
+		int nbytes = 1;
+		if      ((a1 & 0xf8) == 0xf0) nbytes = 4;
+		else if ((a1 & 0xf0) == 0xe0) nbytes = 3;
+		else if ((a1 & 0xe0) == 0xc0) nbytes = 2;
+
+		//		UTF-8 -> Unicodeコードポイントに変換
+		unsigned char cb[4] = { p[0], (nbytes>1)?p[1]:(unsigned char)0, (nbytes>2)?p[2]:(unsigned char)0, (nbytes>3)?p[3]:(unsigned char)0 };
+		switch (nbytes) {
+		case 4: code = ((long)(cb[0]&0x07)<<18)|((long)(cb[1]&0x3f)<<12)|((long)(cb[2]&0x3f)<<6)|(cb[3]&0x3f); break;
+		case 3: code = ((long)(cb[0]&0x0f)<<12)|((long)(cb[1]&0x3f)<<6)|(cb[2]&0x3f); break;
+		case 2: code = ((long)(cb[0]&0x1f)<<6)|(cb[1]&0x3f); break;
+		default: code = (long)cb[0]; break;
+		}
+		p += nbytes;
+
+		if (info) {
+			if (count < info->maxlength) {
+				info->pos[count] = (short)x;
+			}
+		}
+		x += hgio_fontsystem_execsub(code, buffer, pitch, x);
+		count++;
+	}
+#else
 	while (1) {
 		a1 = *p++;
 		if (a1 == 0) break;
@@ -365,6 +698,7 @@ int hgio_fontsystem_exec(char* msg, unsigned char* buffer, int pitch, int* out_s
 		x += hgio_fontsystem_execsub(code, buffer, pitch, x);
 		count++;
 	}
+#endif
 
 	fontsystem_sx = x;
 
@@ -741,12 +1075,14 @@ int hgio_fontsystem_exec(char* msg, unsigned char* buffer, int pitch, int* out_s
 
 #if defined(HSPEMSCRIPTEN)
 #ifndef USE_TTFFONT
+#define HSPJS_DEFAULT_FONTNAME "sans-serif"
 static	int fontsystem_flag = 0;
 static	int fontsystem_sx;		// 横のサイズ
 static	int fontsystem_sy;		// 縦のサイズ
 static	unsigned char *fontdata_pix;
 static	int fontdata_size;
 static	int fontdata_color;
+static	std::string fontsystem_fontname = HSPJS_DEFAULT_FONTNAME;
 static	int fontsystem_size;
 static	int fontsystem_style;
 static	int fontsystem_texid;
@@ -775,6 +1111,9 @@ void hgio_fontsystem_init(char* fontname, int size, int style)
 	//		フォントレンダリング初期化
 	//
 	hgio_fontsystem_term();
+	if (fontname != NULL && *fontname != 0) {
+		fontsystem_fontname = fontname;
+	}
 	fontsystem_flag = 1;
 	fontsystem_size = size;
 	fontsystem_style = style;
@@ -786,56 +1125,50 @@ int hgio_fontsystem_exec(char* msg, unsigned char* buffer, int pitch, int* out_s
 	//		(bufferがNULLの場合はサイズだけを取得する)
 	//
 
+	EM_ASM_({
+		let canvas = document.getElementById('hsp3dishFontCanvas');
+		if (!canvas) {
+			canvas = document.createElement("canvas");
+			canvas.id = 'hsp3dishFontCanvas';
+			canvas.style.setProperty("visibility", "hidden");
+			canvas.style.setProperty("position", "absolute");
+			canvas.style.setProperty("top", "0");
+			canvas.style.setProperty("left", "0");
+			document.body.appendChild(canvas);
+		}
+	});
+
 	if (buffer == NULL) {
 		EM_ASM_({
-			let d = document.getElementById('hsp3dishFontDiv');
-			if (!d) {
-				d = document.createElement("div");
-				d.id = 'hsp3dishFontDiv';
-				d.style.setProperty("width", "auto");
-				d.style.setProperty("height", "auto");
-				d.style.setProperty("position", "absolute");
-				d.style.setProperty("visibility", "hidden");
-				d.style.setProperty("top", "0");
-				d.style.setProperty("left", "0");
-				document.body.appendChild(d);
-			}
-			d.style.setProperty("font", $1 + "px 'sans-serif'");
+			const canvas = document.getElementById('hsp3dishFontCanvas');
+			const context = canvas.getContext("2d", { willReadFrequently: true });
+			const msg = UTF8ToString($0);
+			const fontname = UTF8ToString($1);
+			const fontsize = $2;
 
-			//const t = document.createTextNode(UTF8ToString($0));
-			//if (d.hasChildNodes())
-			//	d.removeChild(d.firstChild);
-			//d.appendChild(t);
-			d.innerText = UTF8ToString($0);
-			HEAP32[$2 >> 2] = d.clientWidth | 0;
-			HEAP32[$3 >> 2] = d.clientHeight | 0;
+			let fontStyle = "";
+			if ($3 & 1) fontStyle += "bold ";
+			if ($3 & 2) fontStyle += "italic ";
+			const leading_scale = Number(ENV.HSP_FONT_LEADING) || 1.1;
+			fontStyle += Math.round($2 / leading_scale) + "px " + fontname;
+			context.font = fontStyle;
+			// console.log("measure char", fontStyle);
 
-			let canvas = document.getElementById('hsp3dishFontCanvas');
-			if (!canvas) {
-				canvas = document.createElement("canvas");
-				canvas.id = 'hsp3dishFontCanvas';
-				canvas.style.setProperty("visibility", "hidden");
-				document.body.appendChild(canvas);
-			}
+			const metrics = context.measureText(msg);
+			HEAP32[$4 >> 2] = Math.ceil(Math.max(metrics.width, metrics.actualBoundingBoxRight) - Math.min(0, metrics.actualBoundingBoxLeft)) + 1;
+			HEAP32[$5 >> 2] = fontsize * 2;
 
-			if ($4 != 0) {
-				const context = canvas.getContext("2d");
-				context.font = $1 + "px 'sans-serif'";
-
-				const msg = UTF8ToString($0);
-				const metrics = context.measureText(msg);
+			if ($6 !== 0) {
 				//console.log({msg, metrics});
 				const arr = Array.from(msg);
 				for (let i = 0; i < msg.length; i++) {
 					const sub = arr.slice(0, i + 1).join("");
 					const m = context.measureText(sub);
 					//console.log({i, sub, m});
-					HEAP16[($4 >> 1) + i + 1] = m.width | 0; //(m.actualBoundingBoxRight - m.actualBoundingBoxLeft) | 0;
+					HEAP16[($6 >> 1) + i + 1] = m.width | 0; //(m.actualBoundingBoxRight - m.actualBoundingBoxLeft) | 0;
 				}
 			}
-			}, msg, fontsystem_size, & fontsystem_sx, & fontsystem_sy, info ? info->pos : nullptr);
-
-		//Alertf("text %s %d %d\n", msg, fontsystem_sx, fontsystem_sy);
+		}, msg, fontsystem_fontname.c_str(), fontsystem_size, fontsystem_style, &fontsystem_sx, &fontsystem_sy, info ? info->pos : nullptr);
 
 		*out_sx = fontsystem_sx;
 		*out_sy = fontsystem_sy;
@@ -847,38 +1180,33 @@ int hgio_fontsystem_exec(char* msg, unsigned char* buffer, int pitch, int* out_s
 	int sy = Get2N(fontsystem_sy);
 
 	EM_ASM_({
-		var canvas = document.getElementById('hsp3dishFontCanvas');
-		if (!canvas) {
-			//document.body.removeChild(canvas);
-			canvas = document.createElement("canvas");
-			canvas.id = 'hsp3dishFontCanvas';
-			canvas.style.setProperty("visibility", "hidden");
-			canvas.style.setProperty("position", "absolute");
-			canvas.style.setProperty("top", "0");
-			canvas.style.setProperty("left", "0");
-			canvas.width = $2;
-			canvas.height = $3;
-			document.body.appendChild(canvas);
-		}
-		if (canvas.width < $2)
-			canvas.width = $2;
-		if (canvas.height < $3)
-			canvas.height = $3;
+		const canvas = document.getElementById('hsp3dishFontCanvas');
+		if (canvas.width < $4)
+			canvas.width = $4;
+		if (canvas.height < $5)
+			canvas.height = $5;
+		const context = canvas.getContext("2d", { willReadFrequently: true });
+		const msg = UTF8ToString($0);
+		const fontname = UTF8ToString($1);
+		const fontsize = $2;
 
-		var context = canvas.getContext("2d", { willReadFrequently: true });
-		context.font = $1 + "px 'sans-serif'";
+		let fontStyle = "";
+		if ($3 & 1) fontStyle += "bold ";
+		if ($3 & 2) fontStyle += "italic ";
+		const leading_scale = Number(ENV.HSP_FONT_LEADING) || 1.1;
+		fontStyle += Math.round($2 / leading_scale) + "px " + fontname;
+		context.font = fontStyle;
 
-		var msg = UTF8ToString($0);
-		context.clearRect(0, 0, Math.min(canvas.width, $2 + 1), Math.min(canvas.height, $3 + 1));
+		context.clearRect(0, 0, Math.min(canvas.width, $4 + 1), Math.min(canvas.height, $5 + 1));
 		context.fillStyle = 'rgba(255, 255, 255, 255)';
-		context.fillText(msg, 0, $1);
+		context.fillText(msg, 0, Math.floor(fontsize * 1.5));
 		//console.log(msg);
 
 		//GLctx.texImage2D(GLctx.TEXTURE_2D, 0, GLctx.RGBA, GLctx.RGBA, GLctx.UNSIGNED_BYTE, context.getImageData(0, 0, $2, $3));
-		var imageData = context.getImageData(0, 0, $2, $3);
-		HEAPU8.set(imageData.data, $4);
+		var imageData = context.getImageData(0, 0, $4, $5);
+		HEAPU8.set(imageData.data, $6);
 
-		}, msg, fontsystem_size, sx, sy, buffer);
+	}, msg, fontsystem_fontname.c_str(), fontsystem_size, fontsystem_style, sx, sy, buffer);
 
 	//Alertf( "Init:Surface(%d,%d) %d destpitch%d",fontsystem_sx,fontsystem_sy,fontdata_color,pitch );
 	*out_sx = fontsystem_sx;

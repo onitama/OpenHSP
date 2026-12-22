@@ -19,12 +19,14 @@
 #ifdef HSPWIN
 #define STRICT
 #include <windows.h>
+#define FONT_PADDING 0
 #endif
 
 #ifdef HSPNDK
 #define USE_JAVA_FONT
 #define FONT_TEX_SX 512
 #define FONT_TEX_SY 128
+#define FONT_PADDING 0
 #include "../../appengine.h"
 #include "../../javafunc.h"
 #include "font_data.h"
@@ -37,6 +39,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include "iOSBridge.h"
 #include "hsp3dish/ios/appengine.h"
+#define FONT_PADDING 0
 #endif
 
 
@@ -46,6 +49,7 @@
 #define USE_JAVA_FONT
 #define FONT_TEX_SX 512
 #define FONT_TEX_SY 128
+#define FONT_PADDING 0
 //#include "font_data.h"
 #endif
 
@@ -58,6 +62,7 @@
 #define USE_JAVA_FONT
 #define FONT_TEX_SX 512
 #define FONT_TEX_SY 128
+#define FONT_PADDING 1
 #endif
 
 #if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
@@ -481,6 +486,8 @@ void hgio_reset( void )
     glEnable(GL_BLEND);
 #ifdef HSPIOS
     glBlendEquationOES(GL_FUNC_ADD_OES);
+#else
+    glBlendEquation(GL_FUNC_ADD);
 #endif
     glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
 
@@ -722,6 +729,8 @@ static void setBlendMode( int mode )
             glEnable(GL_BLEND);
 #ifdef HSPIOS
             glBlendEquationOES(GL_FUNC_ADD_OES);
+#else
+            glBlendEquation(GL_FUNC_ADD);
 #endif
             glBlendFunc(GL_SRC_ALPHA,GL_ONE);
             break;
@@ -729,6 +738,8 @@ static void setBlendMode( int mode )
             glEnable(GL_BLEND);
 #ifdef HSPIOS
             glBlendEquationOES(GL_FUNC_REVERSE_SUBTRACT_OES);
+#else
+            glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
 #endif
             glBlendFunc(GL_SRC_ALPHA,GL_ONE);
             break;
@@ -1873,10 +1884,14 @@ void hgio_scale_point( int xx, int yy, int &x, int & y )
 
 void hgio_touch( int xx, int yy, int button )
 {
-    Bmscr *bm;
+	Bmscr *bm;
 	hgio_scale_point( xx,yy,mouse_x,mouse_y );
 	hgio_cnvview( mainbm, &mouse_x, &mouse_y );
 	mouse_btn = button;
+#if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
+	// Preserve all mouse keys, but only the left button presses GUI objects.
+	button &= SDL_BUTTON_LMASK;
+#endif
     if ( mainbm != NULL ) {
         mainbm->savepos[BMSCR_SAVEPOS_MOSUEX] = mouse_x;
         mainbm->savepos[BMSCR_SAVEPOS_MOSUEY] = mouse_y;
@@ -1941,6 +1956,9 @@ void hgio_mtouchid( int pointid, int xx, int yy, int button, int opt )
     bm = (Bmscr *)mainbm;
 	x = ( xx - _originX ) * _rateX;
 	y = ( yy - _originY ) * _rateY;
+#if defined(HSPLINUX) || defined(HSPEMSCRIPTEN)
+	hgio_cnvview(mainbm, &x, &y);
+#endif
     if ( opt == 0 ) {
         mouse_x = x;
         mouse_y = y;
@@ -2021,6 +2039,8 @@ int hgio_mes(BMSCR* bm, char* msg)
 		return 0;
 	}
 
+	int fontsize = tmes._fontsize;
+
 	int id;
 	texmes* tex;
 	id = tmes.texmesRegist(msg);
@@ -2046,11 +2066,19 @@ int hgio_mes(BMSCR* bm, char* msg)
 		bm->printoffsety = 0;
 	}
 
+#if FONT_PADDING == 0
 	hgio_fontcopy(bm, bm->cx, bm->cy, tex->ratex, tex->ratey, xsize, ysize, tex->_texture, 0, 0);
 
 	if (xsize > bm->printsizex) bm->printsizex = xsize;
 	bm->printsizey += ysize;
 	bm->cy += ysize;
+#else
+	hgio_fontcopy(bm, bm->cx, bm->cy - fontsize / 2, tex->ratex, tex->ratey, xsize, ysize, tex->_texture, 0, 0);
+
+	if (xsize > bm->printsizex) bm->printsizex = xsize;
+	bm->printsizey += fontsize;
+	bm->cy += fontsize;
+#endif
 	return 0;
 }
 
@@ -2374,7 +2402,7 @@ int hgio_file_read( char *fname, void *ptr, int size, int offset )
 
 
 #ifdef HSPNDK
-FILE *hgio_android_fopen( char *fname, int offset )
+FILE *hgio_android_fopen( const char *fname, int offset )
 {
 	AAssetManager* mgr = appengine->app->activity->assetManager;
 	if (mgr == NULL) return NULL;
@@ -2423,7 +2451,7 @@ void hgio_setstorage( char *path )
 }
 
 
-char *hgio_getstorage( char *fname )
+const char *hgio_getstorage( const char *fname )
 {
 #ifdef HSPNDK
 	strcpy( my_storage_path, storage_path );
@@ -2530,5 +2558,4 @@ void hgio_cnvview(BMSCR* bm, int* xaxis, int* yaxis)
 	*xaxis = (int)v2.x;
 	*yaxis = (int)-v2.y;
 }
-
 

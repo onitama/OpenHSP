@@ -20,17 +20,18 @@
 
 #include <stdio.h>
 #include <string.h>
-
-#include "hsp3gr_win.h"
+#include <string>
 
 #include "../hsp3config.h"
+#include "hsp3gr_win.h"
 
 #include "../strbuf.h"
 #include "../hsp3.h"
+#include "../hsp3pathio.h"
 #include "../hsp3gr.h"
+#include "../hsp3ext.h"
 #include "../supio.h"
 
-#include "../win32gui/hsp3ext_win.h"
 #include "../win32gui/hsp3extlib.h"
 #include "../win32gui/hspvar_comobj.h"
 #include "../win32gui/hspvar_variant.h"
@@ -100,20 +101,33 @@ int hsp3win_debugopen( void )
 	//		デバッグウインドゥ表示
 	//
 #ifdef HSPDEBUG
-	if ( h_dbgwin != NULL ) return 0;
-	h_dbgwin = LoadLibrary( "hsp3debug.dll" );
-	if ( h_dbgwin != NULL ) {
-		dbgwin = (HSP3DBGFUNC)GetProcAddress( h_dbgwin, "_debugini@16" );
-		dbgnotice = (HSP3DBGFUNC)GetProcAddress( h_dbgwin, "_debug_notice@16" );
-		if (( dbgwin == NULL )||( dbgnotice == NULL )) h_dbgwin = NULL;
+	if (h_dbgwin != NULL) return 0;
+#ifdef HSP64
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE "_64.dll"));
+#else
+#ifndef HSPUTF8
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE ".dll"));
+#else
+	h_dbgwin = LoadLibrary(TEXT(HSP3DEBUG_MODULE) TEXT("_u8.dll"));
+#endif
+#endif
+	if (h_dbgwin != NULL) {
+#ifdef HSP64
+		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, HSP3DEBUG_INIT);
+		dbgnotice = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, HSP3DEBUG_NOTICE);
+#else
+		dbgwin = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_" HSP3DEBUG_INIT "@16");
+		dbgnotice = (HSP3DBGFUNC)GetProcAddress(h_dbgwin, "_" HSP3DEBUG_NOTICE "@16");
+#endif
+		if ((dbgwin == NULL) || (dbgnotice == NULL)) h_dbgwin = NULL;
 	}
-	if ( h_dbgwin == NULL ) {
-		hsp3win_dialog( "No debug module." );
+	if (h_dbgwin == NULL) {
+		hsp3win_dialog("No debug module.");
 		return -1;
 	}
 	dbginfo->get_value = hsp3win_debug;
-	dbgwin( dbginfo, 0, 0, 0 );
-	dbgwnd = (HWND)( dbginfo->dbgwin );
+	dbgwin(dbginfo, 0, 0, 0);
+	dbgwnd = (HWND)(dbginfo->dbgwin);
 #endif
 	return 0;
 }
@@ -223,20 +237,15 @@ void hsp3cl_msgfunc( HSPCTX *hspctx )
 }
 
 
-int hsp3cl_init( char *startfile )
+int hsp3cl_init( const char *startfile )
 {
 	//		システム関連の初期化
 	//		( mode:0=debug/1=release )
 	//
-	int a,orgexe, mode;
+	int a,i,orgexe, mode;
 	int hsp_sum, hsp_dec;
 	char a1;
 	char *ss;
-#ifdef HSPDEBUG
-	char fname[_MAX_PATH+1];
-	int i;
-#endif
-
 #ifdef HSPCL_WIN
 #ifndef HSP_COM_UNSUPPORTED
 	if ( FAILED( CoInitializeEx( NULL, COINIT_APARTMENTTHREADED) ) ) {
@@ -258,24 +267,20 @@ int hsp3cl_init( char *startfile )
 	h_dbgwin = NULL;
 	dbgwnd = NULL;
 
-	ss = strsp_cmds( startfile );
-	i = (int)( ss - startfile );
-	ss = startfile;
-	if ( ss[i-1] == 32 ) i--;
-	if ( *ss == 0x22 ) {
-		ss++;i-=2;
-	}
-	strncpy( fname, ss, i );
-	fname[i] = 0;
-	hsp->SetFileName( fname );
+	i = startfile == NULL ? 0 : (int)strlen(startfile);
+	hsp->SetFileName(startfile);
 
 	if ( i == 0 ) {
-		printf( "OpenHSP CL ver%s / onion software 1997-2022\n", hspver );
+#ifdef HSP64
+		printf("OpenHSP CL64 ver%s / onion software 1997-2026\n", hspver);
+#else
+		printf("OpenHSP CL ver%s / onion software 1997-2026\n", hspver);
+#endif
 		return -1;
 	}
 #else
 	if ( startfile != NULL ) {
-		hsp->SetFileName( startfile );
+		hsp->SetFileName(startfile);
 	}
 #endif
 
@@ -298,11 +303,10 @@ int hsp3cl_init( char *startfile )
 	//		起動ファイルのディレクトリをカレントにする
 	//
 #ifndef HSPDEBUG
-	if (( hsp_wd & 2 ) == 0 ) {
-		char fname[_MAX_PATH+1];
-		GetModuleFileName( NULL, fname, _MAX_PATH );
-		getpath( fname, fname, 32 );
-		changedir( fname );
+	if ((hsp_wd & 2) == 0) {
+		std::string module_directory;
+		if (hsp_path_get_module_directory(module_directory) != 0 ||
+			changedir(module_directory.data()) != 0) return -1;
 	}
 #endif
 
@@ -354,8 +358,15 @@ static void hsp3cl_bye( void )
 {
 	//		HSP関連の解放
 	//
-	delete hsp;
 
+#ifdef HSPDEBUG
+	//		デバッグウインドゥの解放
+	//
+	if (h_dbgwin != NULL) { FreeLibrary(h_dbgwin); h_dbgwin = NULL; }
+#endif
+
+
+	if (hsp != NULL) { delete hsp; hsp = NULL; }
 	DllManager().free_all_library();
 
 	//		システム関連の解放
@@ -392,7 +403,7 @@ void hsp3cl_error( void )
 #ifdef HSPDEBUG
 	hsp3win_debugopen();
 	hsp3win_dialog( errmsg );
-	MessageBox( NULL, errmsg, "Error",MB_ICONEXCLAMATION | MB_OK );
+	//MessageBox( NULL, errmsg, "Error",MB_ICONEXCLAMATION | MB_OK );
 #else
 	hsp3win_dialog( errmsg );
 #endif
@@ -432,14 +443,14 @@ rerun:
 		return -1;
 	}
 	if ( runmode == RUNMODE_EXITRUN ) {
-		char fname[_MAX_PATH];
+		std::string fname(ctx->refstr);
 		char cmd[1024];
 		int res;
-		strncpy( fname, ctx->refstr, _MAX_PATH-1 );
 		strncpy( cmd, ctx->stmp, 1023 );
+		cmd[1023] = 0;
 
 		hsp3cl_bye();
-		res = hsp3cl_init( fname );
+		res = hsp3cl_init( fname.c_str() );
 		if ( res ) return res;
 
 		strncpy( ctx->cmdline, cmd, 1023 );
