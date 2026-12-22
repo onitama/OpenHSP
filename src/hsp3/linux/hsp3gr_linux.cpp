@@ -318,6 +318,20 @@ static int cmdfunc_extcmd( int cmd )
 		}
 
 
+	case 0x47:								// devinfo
+		{
+		PVal *pval;
+		APTR aptr = code_getva(&pval);
+		char *name = code_gets();
+		char *value = devinfo->devinfo(name);
+		if (value == NULL) {
+			ctx->stat = -1;
+		} else {
+			code_setva(pval, aptr, TYPE_STRING, value);
+			ctx->stat = 0;
+		}
+		break;
+		}
 	case 0x49:								// devprm
 		{
 		char *ps;

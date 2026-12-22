@@ -1,0 +1,23 @@
+.TH HSP3DISH 1 "November 2026" "OpenHSP" "User Commands"
+.SH NAME
+hsp3dish \- run a Hot Soup Processor HSP3Dish program
+.SH SYNOPSIS
+.B hsp3dish
+.RI [ file.ax ]
+.SH DESCRIPTION
+.B hsp3dish
+runs a compiled Hot Soup Processor AX program with the HSP3Dish runtime.
+.PP
+When installed with
+.BR "make install" ,
+this command is a wrapper around the runtime in the OpenHSP installation
+directory.  The default directory is
+.IR /usr/local/lib/openhsp .
+It can be changed with
+.B PREFIX
+or
+.B OPENHSPDIR
+when installing.
+.SH SEE ALSO
+.BR hspcmp (1),
+.BR hsp3cl (1)

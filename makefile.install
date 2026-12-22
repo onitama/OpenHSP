@@ -1,0 +1,105 @@
+# Shared installation rules for the Linux and legacy Raspberry Pi builds.
+PREFIX ?= /usr/local
+BINDIR ?= $(PREFIX)/bin
+OPENHSPDIR ?= $(PREFIX)/lib/openhsp
+APPDIR ?= $(PREFIX)/share/applications
+PIXMAPDIR ?= $(PREFIX)/share/pixmaps
+MANDIR ?= $(PREFIX)/share/man
+INSTALL ?= install
+
+INSTALL_DATA_LIST = install-data.list
+INSTALL_DATA_DIRS = common hsphelp hsphelp_en hspsdk/hsphelp doclib doclib_en sample hsptv
+INSTALL_DATA_FILES = helpmes.ax ipaexg.ttf index.htm index_en.htm main.css single.css README.md LICENSE
+MANPAGES = $(addprefix man/,$(addsuffix .1,$(TARGETS)))
+HELP_INDEXES = hsphelp/hsphelp.idx hsphelp_en/hsphelp.idx
+INSTALL_MANIFEST = $(OPENHSPDIR)/install-manifest.txt
+
+.PHONY: all install uninstall clean clean-install-data update-install-data
+
+all: helpmes.ax $(HELP_INDEXES)
+
+# Run after staging packaged data additions, removals, or renames with Git.
+# This is a developer task; normal builds and installation do not require Git.
+update-install-data:
+	@set -e; list=$$(mktemp "$(INSTALL_DATA_LIST).XXXXXX"); \
+		trap 'rm -f "$$list" "$$list.paths"' EXIT HUP INT TERM; \
+		git ls-files -z -- $(INSTALL_DATA_DIRS) > "$$list.paths"; \
+		tr '\0' '\n' < "$$list.paths" > "$$list"; \
+		chmod 0644 "$$list"; \
+		mv "$$list" "$(INSTALL_DATA_LIST)"
+
+helpmes.ax: hspcmp hspsdk/hsphelp/helpmes.hsp common/mod_hs.as common/hsp3cl.as common/hspdef.as
+	./hspcmp -i -u hspsdk/hsphelp/helpmes.hsp -o$@
+
+mkindex.ax: hspcmp hspsdk/hsphelp/mkindex.hsp common/mod_hs.as common/hsp3cl.as common/hspdef.as
+	./hspcmp -i -u hspsdk/hsphelp/mkindex.hsp -o$@
+
+$(HELP_INDEXES): %/hsphelp.idx: mkindex.ax hsp3cl $(wildcard hsphelp/*.hs hsphelp_en/*.hs)
+	./hsp3cl mkindex.ax "$(CURDIR)/$*"
+
+install: all
+	$(INSTALL) -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(OPENHSPDIR)" \
+		"$(DESTDIR)$(APPDIR)" "$(DESTDIR)$(PIXMAPDIR)" "$(DESTDIR)$(MANDIR)/man1"
+	$(INSTALL) -m 0755 $(TARGETS) "$(DESTDIR)$(OPENHSPDIR)/"
+	$(if $(GPIO_MODULES),$(INSTALL) -m 0755 $(GPIO_MODULES) "$(DESTDIR)$(OPENHSPDIR)/")
+	@set -e; archive=$$(mktemp); \
+		trap 'rm -f "$$archive"' EXIT HUP INT TERM; \
+		tar --mode=0644 -cf "$$archive" --verbatim-files-from \
+			-T "$(INSTALL_DATA_LIST)" $(INSTALL_DATA_FILES); \
+		(umask 022; tar --no-same-owner -xf "$$archive" -C "$(DESTDIR)$(OPENHSPDIR)")
+	# Index exactly the installed help files, so lookups never need to rewrite them.
+	@set -e; for index in $(HELP_INDEXES); do \
+		directory="$(DESTDIR)$(OPENHSPDIR)/$$(dirname "$$index")"; \
+		(umask 022; ./hsp3cl mkindex.ax "$$directory" > /dev/null); \
+		chmod 0644 "$$directory/hsphelp.idx"; \
+	done
+	printf '%s\n' '#!/bin/sh' \
+		'[ $$# -eq 0 ] && exec "$(OPENHSPDIR)/hspcmp"' \
+		'exec "$(OPENHSPDIR)/hspcmp" "--compath=$(OPENHSPDIR)/common/" "--syspath=$(OPENHSPDIR)/" "$$@"' \
+		> "$(DESTDIR)$(BINDIR)/hspcmp"
+	chmod 0755 "$(DESTDIR)$(BINDIR)/hspcmp"
+	@set -e; for program in $(filter-out hspcmp,$(TARGETS)); do \
+		printf '%s\n' '#!/bin/sh' 'exec "$(OPENHSPDIR)/'"$$program"'" "$$@"' \
+			> "$(DESTDIR)$(BINDIR)/$$program"; \
+		chmod 0755 "$(DESTDIR)$(BINDIR)/$$program"; \
+	done
+	sed -e 's|^Exec=.*|Exec="$(OPENHSPDIR)/hsed"|' \
+		-e 's|^Icon=.*|Icon=$(PIXMAPDIR)/hsed.png|' \
+		hsed.desktop > "$(DESTDIR)$(APPDIR)/hsed.desktop"
+	chmod 0644 "$(DESTDIR)$(APPDIR)/hsed.desktop"
+	$(INSTALL) -m 0644 hsed.png "$(DESTDIR)$(PIXMAPDIR)/"
+	$(INSTALL) -m 0644 $(MANPAGES) "$(DESTDIR)$(MANDIR)/man1/"
+	# Retain ownership of files removed from the distribution on reinstall.
+	@set -e; manifest="$(DESTDIR)$(INSTALL_MANIFEST)"; files=$$(mktemp); \
+		trap 'rm -f "$$files"' EXIT HUP INT TERM; \
+		{ \
+			if [ -f "$$manifest" ]; then cat "$$manifest"; fi; \
+			sed 's|^|$(OPENHSPDIR)/|' "$(INSTALL_DATA_LIST)"; \
+			printf '%s\n' \
+				$(foreach file,$(TARGETS) $(GPIO_MODULES) $(INSTALL_DATA_FILES) $(HELP_INDEXES),"$(OPENHSPDIR)/$(file)") \
+				$(foreach program,$(TARGETS),"$(BINDIR)/$(program)") \
+				"$(APPDIR)/hsed.desktop" "$(PIXMAPDIR)/hsed.png" \
+				$(foreach page,$(notdir $(MANPAGES)),"$(MANDIR)/man1/$(page)"); \
+		} > "$$files"; \
+		LC_ALL=C sort -u "$$files" -o "$$files"; \
+		$(INSTALL) -m 0644 "$$files" "$$manifest"
+
+# Saved paths exclude DESTDIR, so a staged package can be uninstalled normally.
+uninstall:
+	@set -e; manifest="$(DESTDIR)$(INSTALL_MANIFEST)"; \
+		if [ ! -f "$$manifest" ]; then \
+			echo "No installation manifest at $$manifest; nothing removed."; exit 0; \
+		fi; \
+		dirs=$$(mktemp); trap 'rm -f "$$dirs"' EXIT HUP INT TERM; \
+		awk -v root="$(OPENHSPDIR)/" -v stage="$(DESTDIR)" \
+			'index($$0, root) == 1 { path = $$0; \
+			while (sub(/\/[^/]+$$/, "", path) && length(path) >= length(root) - 1) \
+			print stage path; }' "$$manifest" | LC_ALL=C sort -ru > "$$dirs"; \
+		sed 's|^|$(DESTDIR)|' "$$manifest" | xargs -d '\n' -r rm -f --; \
+		rm -f "$$manifest"; \
+		xargs -d '\n' -r rmdir --ignore-fail-on-non-empty -- < "$$dirs" 2>/dev/null || :
+
+clean: clean-install-data
+
+clean-install-data:
+	rm -f helpmes.ax mkindex.ax $(HELP_INDEXES)

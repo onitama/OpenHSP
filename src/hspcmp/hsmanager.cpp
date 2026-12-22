@@ -242,6 +242,12 @@ int HspHelpManager::getKeywordFromIndex(const char * key)
 		if (i >= max) break;
 		if (cur >= 0) break;
 		char *p = note.GetLineDirect(i);
+		// mod_hs.as prefixes the keyword pairs with one @file,size line per HS file.
+		if (p[0] == '@') {
+			note.ResumeLineDirect();
+			i++;
+			continue;
+		}
 		if (strcmp(key, p) == 0) { cur = i; }
 		note.ResumeLineDirect();
 		i += 2;
