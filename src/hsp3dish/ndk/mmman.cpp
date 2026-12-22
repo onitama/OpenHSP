@@ -167,6 +167,7 @@ void MMMan::DeleteBank( int bank )
 SLuint32 MMMan::GetState( MMM *mmm )
 {
 	SLuint32 state;
+	if ( mmm->playerPlay == NULL ) return SL_PLAYSTATE_STOPPED;
 	(*mmm->playerPlay)->GetPlayState(mmm->playerPlay, &state);
 	return state;
 }
@@ -174,6 +175,7 @@ SLuint32 MMMan::GetState( MMM *mmm )
 
 void MMMan::SetState( MMM *mmm, SLuint32 state )
 {
+	if ( mmm->playerPlay == NULL ) return;
 	(*mmm->playerPlay)->SetPlayState(mmm->playerPlay, state);
 
 	SLresult result;
@@ -248,6 +250,11 @@ MMM *MMMan::SetBank( int num, int flag, int opt, void *mempt, char *fname )
 	m->vol = 0;
 	m->pan = 0;
 	m->fd = -1;
+	m->playerObject = NULL;
+	m->playerPlay = NULL;
+	m->playerSeek = NULL;
+	m->playerVolume = NULL;
+	m->prefetchItf = NULL;
 	return m;
 }
 
